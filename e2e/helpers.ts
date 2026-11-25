@@ -1,0 +1,99 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+/** Seed defaults locally; override per environment with env vars (never commit real ones). */
+export const ACCOUNTS = {
+  superadmin: { email: process.env.E2E_SUPERADMIN_EMAIL ?? "owner@caa-legal.app", password: process.env.E2E_SUPERADMIN_PASSWORD ?? "12345678" },
+  admin: { email: process.env.E2E_ADMIN_EMAIL ?? "head.legal@caa.go.ug", password: process.env.E2E_ADMIN_PASSWORD ?? "12345678" },
+  // Only used when the environment's seeded lawyers have a known password (local).
+  lawyer: { email: process.env.E2E_LAWYER_EMAIL ?? "agnes.nakato@caa.go.ug", password: process.env.E2E_LAWYER_PASSWORD ?? "12345678" },
+};
+
+export const IS_LOCAL = !process.env.E2E_BASE_URL || /localhost|127\.0\.0\.1/.test(process.env.E2E_BASE_URL);
+
+/** Collects uncaught page errors; call assertNoPageErrors at the end of a test. */
+export function trackPageErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  return errors;
+}
+
+/**
+ * Signs in through the real form. If the account is flagged to change its password and the
+ * environment enforces that, completes the change with `newPassword` and returns it as the
+ * account's current password.
+ */
+export async function login(page: Page, email: string, password: string, newPassword?: string): Promise<string> {
+  await page.context().clearCookies();
+  await page.goto("/login");
+  // Auth pages hold no live streams, so "networkidle" is a reliable "hydrated" signal there —
+  // submitting before hydration silently drops the action.
+  await page.waitForLoadState("networkidle");
+  await page.getByPlaceholder("Email address").fill(email);
+  await page.getByPlaceholder("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 60_000 });
+  // The forced-change redirect fires after the (app) loading screen has already streamed, so
+  // it arrives as a client-side navigation a moment *after* /dashboard shows in the address
+  // bar. Wait until the page has settled into either the app shell or the change form.
+  await page.goto("/");
+  await page.locator('h1:has-text("Set a new password"), button:has-text("Sign Out")').first().waitFor({ timeout: 60_000 });
+
+  if (page.url().includes("/change-password")) {
+    if (!newPassword) throw new Error(`${email} was sent to /change-password but no newPassword was given`);
+    await page.waitForLoadState("networkidle");
+    await page.locator("#currentPassword").fill(password);
+    await page.locator("#password").fill(newPassword);
+    await page.locator("#confirmPassword").fill(newPassword);
+    await page.getByRole("button", { name: "Set new password" }).click();
+    await page.waitForURL((url) => !url.pathname.startsWith("/change-password"), { timeout: 60_000 });
+    return newPassword;
+  }
+  return password;
+}
+
+/** A page rendered without hitting the error boundary, 404, a forbidden redirect or the login page. */
+export async function expectPageOk(page: Page, path: string) {
+  const response = await page.goto(path);
+  expect(response?.status() ?? 0, `${path} HTTP status`).toBeLessThan(400);
+  await page.waitForLoadState("domcontentloaded");
+  const url = new URL(page.url());
+  expect(url.pathname, `${path} redirected`).not.toMatch(/^\/(login|forbidden)/);
+  await expect(page.getByText("This page didn't load"), `${path} hit the error boundary`).toHaveCount(0);
+  await expect(page.getByText("Page not found"), `${path} is a 404`).toHaveCount(0);
+}
+
+/**
+ * Picks an option in one of the app's <Select>s — rendered as a native <select> for short
+ * lists and as a searchable combobox for long ones, and which one depends on the data, so
+ * local and live can differ. `optionText` matches by substring; omit it to take the first
+ * real option.
+ */
+export async function pickOption(page: Page, trigger: Locator, optionText?: string) {
+  const tag = await trigger.evaluate((el) => el.tagName);
+  if (tag === "SELECT") {
+    const value = await trigger.evaluate((el, text) => {
+      const opts = Array.from((el as HTMLSelectElement).options).filter((o) => o.value !== "");
+      const match = text ? opts.find((o) => o.text.includes(text)) : opts[0];
+      return match?.value ?? null;
+    }, optionText ?? null);
+    if (!value) throw new Error(`No option ${optionText ?? "(first)"} in native select`);
+    await trigger.selectOption(value);
+    return;
+  }
+  await trigger.click();
+  if (optionText) await page.getByLabel("Search options").fill(optionText);
+  // Scope to the open custom listbox — native <select>s elsewhere on the page also expose
+  // (hidden) role="option" children, which would otherwise match first.
+  const options = page.locator('[role="listbox"] [role="option"]:visible').filter({ hasNotText: /^Select|^Choose/ });
+  await (optionText ? options.filter({ hasText: optionText }).first() : options.first()).click();
+}
+
+/** First *visible* element with this text — names also sit in hidden <option>s of team pickers. */
+export function seen(page: Page, text: string) {
+  return page.getByText(text).filter({ visible: true }).first();
+}
+
+/** Accept every confirm() dialog for the rest of the test (destructive menu actions use them). */
+export function acceptDialogs(page: Page) {
+  page.on("dialog", (d) => d.accept());
+}

@@ -29,6 +29,8 @@ export function RowActionsMenu({ actions, label = "Actions" }: { actions: RowAct
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  // Where the trigger was when the menu was placed — scroll only closes the menu if it moved.
+  const anchorRef = useRef<{ top: number; left: number } | null>(null);
 
   // Measure after the menu renders so we know its real height, then place it below or above the button.
   useLayoutEffect(() => {
@@ -40,6 +42,7 @@ export function RowActionsMenu({ actions, label = "Actions" }: { actions: RowAct
     const openUp = m.height > roomBelow && roomAbove > roomBelow;
     const top = openUp ? Math.max(EDGE, t.top - m.height - GAP) : Math.min(t.bottom + GAP, window.innerHeight - m.height - EDGE);
     const left = Math.min(Math.max(EDGE, t.right - m.width), window.innerWidth - m.width - EDGE);
+    anchorRef.current = { top: t.top, left: t.left };
     setPos({ top, left });
   }, [open, actions.length]);
 
@@ -57,15 +60,23 @@ export function RowActionsMenu({ actions, label = "Actions" }: { actions: RowAct
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") close();
     }
+    // A fixed menu would drift away from its row if the page scrolls — but a scroll event can
+    // also arrive a frame *after* the click that opened the menu (the browser scrolled the
+    // button into view, or a trackpad fling was still coasting) with nothing having moved.
+    // Closing on those made the menu flash shut. Only close if the row really moved.
+    function onScroll() {
+      const t = triggerRef.current?.getBoundingClientRect();
+      const a = anchorRef.current;
+      if (!t || !a || Math.abs(t.top - a.top) > 1 || Math.abs(t.left - a.left) > 1) close();
+    }
     document.addEventListener("mousedown", onDocClick);
     document.addEventListener("keydown", onKey);
-    // A fixed menu would drift away from its row if anything scrolls or resizes.
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", close);
     };
   }, [open]);
