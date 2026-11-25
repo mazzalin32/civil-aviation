@@ -10,7 +10,7 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { formatDate } from "@/lib/time";
 import type { AccountStatus } from "@/lib/invite-status";
-import { resendInvite, signOutAllSessions, toggleUserActive, updateLawyer } from "../actions";
+import { resendInvite, signOutAllSessions, toggleUserActive, updateLawyer, updateUserEmail } from "../actions";
 import { toast, withToast } from "@/components/ui/toast";
 
 export type UserDetail = {
@@ -45,6 +45,22 @@ export function UserDetailCard({ user }: { user: UserDetail }) {
   const [editing, setEditing] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string>();
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [emailPending, startEmailTransition] = useTransition();
+  const [emailError, setEmailError] = useState<string>();
+
+  function saveEmail(formData: FormData) {
+    setEmailError(undefined);
+    startEmailTransition(async () => {
+      const result = await withToast(
+        updateUserEmail({ id: user.id, email: formData.get("email") }),
+        "Email changed — they've been signed out everywhere and sent a link to set their password.",
+      );
+      if (result?.error) return setEmailError(result.error);
+      setEditingEmail(false);
+      router.refresh();
+    });
+  }
 
   function save(formData: FormData) {
     formData.set("id", user.id);
@@ -147,7 +163,30 @@ export function UserDetailCard({ user }: { user: UserDetail }) {
       </div>
 
       <dl className="m-0 grid gap-0">
-        <Fact label="Email" value={user.email} />
+        {editingEmail ? (
+          <div className="border-b border-border py-2.5">
+            <form action={saveEmail} className="flex items-center gap-2">
+              <Input name="email" type="email" defaultValue={user.email} required autoFocus className="h-8 text-[13px]" />
+              <Button type="submit" size="sm" disabled={emailPending}>
+                <Check className="size-3.5" />
+              </Button>
+              <Button type="button" size="sm" onClick={() => setEditingEmail(false)} disabled={emailPending}>
+                <X className="size-3.5" />
+              </Button>
+            </form>
+            {emailError && <p className="m-0 mt-1.5 text-xs text-danger">{emailError}</p>}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-3 border-b border-border py-2.5 text-[13.5px]">
+            <dt className="text-text-muted">Email</dt>
+            <dd className="m-0 flex items-center gap-1.5 text-right font-medium">
+              {user.email}
+              <button type="button" onClick={() => setEditingEmail(true)} className="text-text-muted hover:text-primary" aria-label="Change email">
+                <Pencil className="size-3" />
+              </button>
+            </dd>
+          </div>
+        )}
         <Fact label="Phone" value={user.phone ?? "—"} />
         <Fact label="Department" value={user.department ?? "—"} />
         <Fact label="Role" value={user.role === "ADMIN" ? "Admin" : "Lawyer"} />

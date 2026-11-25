@@ -55,14 +55,22 @@ function Tooltip({ label, collapsed }: { label: string; collapsed: boolean }) {
   return (
     <span
       role="tooltip"
-      className="pointer-events-none absolute left-full ml-2 z-20 whitespace-nowrap rounded-md bg-text px-2 py-1 text-xs text-bg opacity-0 shadow-pop transition-opacity group-hover:opacity-100"
+      className="pointer-events-none absolute left-full z-20 ml-2 rounded-md bg-text px-2 py-1 text-xs whitespace-nowrap text-bg opacity-0 shadow-pop transition-opacity group-hover:opacity-100"
     >
       {label}
     </span>
   );
 }
 
-export function Sidebar({ user, openTaskCount = 0, unreadChatCount = 0 }: { user: CurrentUser; openTaskCount?: number; unreadChatCount?: number }) {
+export function Sidebar({
+  user,
+  openTaskCount = 0,
+  unreadChatCount = 0,
+}: {
+  user: CurrentUser;
+  openTaskCount?: number;
+  unreadChatCount?: number;
+}) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
 
@@ -111,7 +119,8 @@ export function Sidebar({ user, openTaskCount = 0, unreadChatCount = 0 }: { user
     });
   }
 
-  const orgName = user.organization?.name ?? (user.role === "SUPERADMIN" ? "Platform Administration" : "CAA Legal Department");
+  const orgName =
+    user.organization?.name ?? (user.role === "SUPERADMIN" ? "Platform Administration" : "CAA Legal Department");
   const logoUrl = user.organization?.logoUrl ?? "/CAA-Uganda-logo-1.png";
 
   return (
@@ -127,7 +136,13 @@ export function Sidebar({ user, openTaskCount = 0, unreadChatCount = 0 }: { user
         <div className={cn("flex min-w-0 flex-1 flex-col gap-1.5", collapsed && "items-center")}>
           <div aria-hidden className="grid size-[34px] shrink-0 place-items-center rounded-control bg-white p-1.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={logoUrl} alt="" width={80} height={38} style={{ display: "block", maxWidth: "100%", height: "auto" }} />
+            <img
+              src={logoUrl}
+              alt=""
+              width={80}
+              height={38}
+              style={{ display: "block", maxWidth: "100%", height: "auto" }}
+            />
           </div>
           {!collapsed && <b className="block max-w-full truncate text-[13px] leading-tight font-semibold">{orgName}</b>}
         </div>
@@ -137,51 +152,65 @@ export function Sidebar({ user, openTaskCount = 0, unreadChatCount = 0 }: { user
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           className="group relative grid size-7 shrink-0 place-items-center rounded-control text-on-primary/60 transition-colors hover:bg-on-primary/10 hover:text-on-primary"
         >
-          {collapsed ? <ChevronsRight className="size-4" strokeWidth={1.8} /> : <ChevronsLeft className="size-4" strokeWidth={1.8} />}
+          {collapsed ? (
+            <ChevronsRight className="size-4" strokeWidth={1.8} />
+          ) : (
+            <ChevronsLeft className="size-4" strokeWidth={1.8} />
+          )}
           <Tooltip label={collapsed ? "Expand sidebar" : "Collapse sidebar"} collapsed={collapsed} />
         </button>
       </div>
       <div className="mt-3 mb-2 border-t border-on-primary/10" />
 
-      <nav className="scrollbar-hidden min-h-0 flex-1 grid gap-1.5 overflow-x-hidden overflow-y-auto">
-        {NAV[user.role].map((item) => {
-          const Icon = ICONS[item.icon];
-          const active = pathname === item.href || pathname.startsWith(item.href + "/");
-          const badge = item.badgeKey === "openTasks" ? openTaskCount : item.badgeKey === "unreadChat" ? chatBadge : 0;
-          return (
-            <div key={item.href} className="flex items-center gap-0.5">
-              <Link
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "group relative flex flex-1 items-center gap-2.5 rounded-control px-2.5 py-1.5 font-medium text-on-primary/75 transition-colors hover:bg-on-primary/10 hover:text-on-primary",
-                  active && "bg-on-primary/15 text-on-primary hover:bg-on-primary/15",
-                  collapsed && "justify-center px-0",
-                )}
-              >
-                <Icon className="size-[18px] shrink-0" strokeWidth={1.8} />
-                {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
-                {badge > 0 && !collapsed && (
-                  <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-warning px-1 text-[11px] font-semibold text-on-primary tabular-nums">
-                    {badge}
-                  </span>
-                )}
-                {badge > 0 && collapsed && <span className="absolute top-1 right-1 size-2 rounded-full bg-warning" aria-hidden />}
-                <Tooltip label={item.label} collapsed={collapsed} />
-              </Link>
-              {item.quickAdd && !collapsed && (
+      <nav className="scrollbar-hidden grid min-h-0 flex-1 content-start gap-1.5 overflow-x-hidden overflow-y-auto">
+        {/* The longest matching href wins — so visiting "/superadmin/people" highlights only
+         *  People, not also the shorter, also prefix-matching "/superadmin". */}
+        {(() => {
+          const activeHref = NAV[user.role]
+            .filter((n) => pathname === n.href || pathname.startsWith(n.href + "/"))
+            .sort((a, b) => b.href.length - a.href.length)[0]?.href;
+          return NAV[user.role].map((item) => {
+            const Icon = ICONS[item.icon];
+            const active = item.href === activeHref;
+            const badge =
+              item.badgeKey === "openTasks" ? openTaskCount : item.badgeKey === "unreadChat" ? chatBadge : 0;
+            return (
+              <div key={item.href} className="flex items-center gap-0.5">
                 <Link
-                  href={item.quickAdd.href}
-                  aria-label={item.quickAdd.label}
-                  title={item.quickAdd.label}
-                  className="grid size-8 shrink-0 place-items-center rounded-control text-on-primary/60 hover:bg-on-primary/10 hover:text-on-primary"
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "group relative flex flex-1 items-center gap-2.5 rounded-control px-2.5 py-1.5 font-medium text-on-primary/75 transition-colors hover:bg-on-primary/10 hover:text-on-primary",
+                    active && "bg-on-primary/15 text-on-primary hover:bg-on-primary/15",
+                    collapsed && "justify-center px-0",
+                  )}
                 >
-                  <Plus className="size-4" strokeWidth={1.8} />
+                  <Icon className="size-[18px] shrink-0" strokeWidth={1.8} />
+                  {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
+                  {badge > 0 && !collapsed && (
+                    <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-warning px-1 text-[11px] font-semibold text-on-primary tabular-nums">
+                      {badge}
+                    </span>
+                  )}
+                  {badge > 0 && collapsed && (
+                    <span className="absolute top-1 right-1 size-2 rounded-full bg-warning" aria-hidden />
+                  )}
+                  <Tooltip label={item.label} collapsed={collapsed} />
                 </Link>
-              )}
-            </div>
-          );
-        })}
+                {item.quickAdd && !collapsed && (
+                  <Link
+                    href={item.quickAdd.href}
+                    aria-label={item.quickAdd.label}
+                    title={item.quickAdd.label}
+                    className="grid size-8 shrink-0 place-items-center rounded-control text-on-primary/60 hover:bg-on-primary/10 hover:text-on-primary"
+                  >
+                    <Plus className="size-4" strokeWidth={1.8} />
+                  </Link>
+                )}
+              </div>
+            );
+          });
+        })()}
       </nav>
 
       <UserCard user={user} collapsed={collapsed} />

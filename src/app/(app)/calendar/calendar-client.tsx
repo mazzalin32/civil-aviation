@@ -145,9 +145,23 @@ export function CalendarClient({
       </div>
 
       {icsUrl && (
-        <p className="m-0 rounded-control border border-border bg-surface-muted p-2.5 text-xs break-all text-text-muted">
-          Copied to clipboard: {icsUrl}
-        </p>
+        <div className="grid gap-2 rounded-control border border-border bg-surface-muted p-3 text-[13px]">
+          <p className="m-0 font-medium">Link copied — this calendar updates on its own once added; nothing to redo later.</p>
+          <p className="m-0 break-all text-xs text-text-muted">{icsUrl}</p>
+          <div className="mt-1 grid gap-2 sm:grid-cols-2">
+            <div>
+              <p className="m-0 text-xs font-semibold text-text-muted">Google Calendar</p>
+              <p className="m-0 text-xs text-text-muted">
+                Settings (gear icon) → <strong>Add calendar</strong> → <strong>From URL</strong> → paste the link → Add calendar. Updates every few hours — that pace is set by Google, not CAA Legal.
+              </p>
+            </div>
+            <div>
+              <p className="m-0 text-xs font-semibold text-text-muted">Outlook / Apple Calendar</p>
+              <p className="m-0 text-xs text-text-muted">Add account / subscribe by URL, paste the same link.</p>
+            </div>
+          </div>
+          <p className="m-0 text-xs text-text-muted">Keep this link private — anyone with it can see your calendar without signing in.</p>
+        </div>
       )}
 
       <Card className="p-4">

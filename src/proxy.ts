@@ -14,13 +14,19 @@ import { getSessionCookie } from "better-auth/cookies";
  */
 const PUBLIC_PATHS = ["/login", "/forgot-password", "/activate", "/2fa"];
 
+// This API route authenticates itself (an icsToken query param) for a caller that, by design,
+// never carries a session cookie — an external calendar app polling the .ics feed. Without
+// this, the blanket session check below 307s it to /login before its own route handler ever
+// runs, which is exactly why a real external caller has never actually worked (2026-11-12).
+const SELF_AUTHENTICATING_API_PATHS = ["/api/calendar/feed.ics"];
+
 function isPublic(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));
 }
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (isPublic(pathname)) return NextResponse.next();
+  if (isPublic(pathname) || SELF_AUTHENTICATING_API_PATHS.includes(pathname)) return NextResponse.next();
 
   if (!pathname.startsWith("/api/")) {
     if (!getSessionCookie(request)) return NextResponse.redirect(new URL(`/login?next=${encodeURIComponent(pathname)}`, request.url));

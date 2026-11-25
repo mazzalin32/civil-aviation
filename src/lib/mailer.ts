@@ -83,6 +83,20 @@ function toText(html: string) {
     .trim();
 }
 
+/**
+ * Wraps a notification send (e.g. "your email/password was changed") that follows a mutation
+ * which has already committed — a lost or delayed notification shouldn't surface as a crash
+ * for an action that otherwise succeeded. Never wrap a mail send someone is actively waiting
+ * on as their only feedback (the invite/reset-password link itself): that should still throw.
+ */
+export async function sendBestEffort(pending: Promise<unknown>) {
+  try {
+    await pending;
+  } catch (err) {
+    console.error("[mailer] notification email failed (the action it followed still succeeded):", err);
+  }
+}
+
 async function send(to: string, subject: string, html: string) {
   await transport.sendMail({
     from: env.MAIL_FROM,
@@ -152,6 +166,19 @@ export async function sendPasswordChangedEmail(to: string, name: string) {
     layout(
       `Hello ${esc(name)}`,
       `<p style="margin:0;">Your password was just changed. If this wasn't you, contact the Head of Legal immediately.</p>`,
+    ),
+  );
+}
+
+/** Sent to the OLD address when an administrator changes a user's sign-in email — the one
+ *  security notice this person can still receive at the address being retired. */
+export async function sendEmailChangedEmail(to: string, name: string, newEmail: string) {
+  await send(
+    to,
+    "Your CAA Legal sign-in email was changed",
+    layout(
+      `Hello ${esc(name)}`,
+      `<p style="margin:0;">Your CAA Legal sign-in email was changed to <strong>${esc(newEmail)}</strong> by an administrator. You'll need to use that address to sign in from now on. If you didn't expect this, contact the Head of Legal immediately.</p>`,
     ),
   );
 }

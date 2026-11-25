@@ -30,7 +30,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   // our own lockout policy — Better Auth has no built-in lockout concept.
   let user;
   try {
-    user = await db.user.findUnique({ where: { email } });
+    user = await findUserWithRetry(email);
   } catch (err) {
     if (isPrismaRequestError(err)) {
       console.error("loginAction: database unavailable", err);
@@ -93,4 +93,24 @@ function isPrismaRequestError(err: unknown): boolean {
     err instanceof Prisma.PrismaClientUnknownRequestError ||
     err instanceof Prisma.PrismaClientInitializationError
   );
+}
+
+/**
+ * Neon (production's Postgres) suspends its compute after a few minutes idle — the next
+ * connection has to wait for it to resume, which occasionally takes just long enough to
+ * fail outright instead of merely being slow. One retry after a short pause turns that into
+ * the half-second delay it should have been, instead of a hard "sign-in unavailable" (reported
+ * live, 2026-11-25 — root cause that time was actually a missing migration, but this retry is
+ * worth keeping regardless, for the genuine cold-start case). This is the first DB touch in the
+ * request, so by the time signInEmail below runs the connection is already warm.
+ */
+async function findUserWithRetry(email: string) {
+  try {
+    return await db.user.findUnique({ where: { email } });
+  } catch (err) {
+    if (!isPrismaRequestError(err)) throw err;
+    console.warn("loginAction: first DB attempt failed, retrying once", err);
+    await new Promise((r) => setTimeout(r, 400));
+    return db.user.findUnique({ where: { email } });
+  }
 }

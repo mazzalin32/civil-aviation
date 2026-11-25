@@ -1,5 +1,81 @@
 # Changelog
 
+## Reconciled a 2-week branch divergence after the production incident (2026-11-25)
+
+This local checkout had drifted 3 commits behind `origin/main` (`job_runner`, `security_alerts`, `invites` — see the incident entry below) without anyone realizing, and had independently built a second, parallel reminders/jobs system (`ReminderDispatch`, `src/lib/reminders.ts`, a Vercel-Cron-triggered `/api/cron/reminders`) duplicating what those commits already shipped (`ReminderLog`, `src/lib/jobs`, pg-boss). Fast-forwarded local `main` to `origin/main`, then dropped the entire duplicate reminders implementation in favor of the one already live — including its migration, `vercel.json`'s cron entry, and `CRON_SECRET` (no longer needed). Everything else from the 2026-11-12 session was reapplied on top of the real `main`, file by file, keeping both sides' logic where they touched the same file (`login/actions.ts`'s retry + the new lockout/security-alert handling; `mailer.ts`'s two new functions + the existing invite/digest ones; the Profile page's new email-change row + the existing notification-preferences UI). `auth.ts` kept the upstream version as-is — the only difference was a pure refactor with no functional change.
+
+Verified: clean `tsc`/`eslint`/`vitest` (85 tests) on the reconciled tree.
+
+## Production incident: every login failed, "Sign-in is temporarily unavailable" (2026-11-25)
+
+**Root cause**: three commits (`job_runner`, `security_alerts`, `invites` — a different, already-built reminders/job-runner system, pg-boss based) were pushed straight to `origin/main` and auto-deployed by Vercel at some point after this session's previous work, without this local checkout ever being told about them (`git fetch` showed local `main` 3 commits behind). Their migration was never applied to the production database — Vercel's build script is `prisma generate && next build`, with no `prisma migrate deploy` step — so the newly-deployed Prisma Client expected a `User.welcomeDismissedAt` column that didn't exist yet (`P2022`). Every query touching `User` failed, which `loginAction` catches and shows as a generic "temporarily unavailable" — so this looked like a DB connectivity problem but wasn't one.
+
+**Also found along the way**: `vercel.env` (this repo's reference copy of production env vars) had been wrong for an unknown stretch of time — a different, unused Neon project entirely (wrong host, wrong region, wrong password) and a placeholder `APP_URL`. Confirmed via `vercel env pull` against the real linked project and corrected both values; treat Vercel's dashboard as the source of truth over this file going forward, not the reverse.
+
+**Fix**: pulled the 3 missing migration files from `origin/main` and ran `prisma migrate deploy` directly against the real production database (confirmed via `vercel env pull`, not the stale reference file). Verified live immediately after: a wrong-password sign-in attempt now returns the normal "Incorrect email or password" instead of the database error.
+
+**Follow-up** (see the entry above): the local/remote divergence this surfaced, including the duplicate reminders system, has since been reconciled.
+
+## Fixed: case submission crashed on any real document ("Body exceeded 1 MB limit") (2026-11-12)
+
+Next.js caps a Server Action's request body at 1MB by default — document uploads validate against `MAX_UPLOAD_BYTES` (25MB, `lib/validation/document.ts`) but were hitting that much lower transport-level cap first, crashing with a cryptic runtime error on any real document (even a small scanned PDF). Set `experimental.serverActions.bodySizeLimit` to `26mb` in `next.config.ts` (25MB plus headroom for multipart overhead, per Next's own docs) — a global setting, so it also fixes the same latent issue for contract document uploads, which validate against the same constant.
+
+Verified live: went through the full 9-step case intake wizard, attached a 2MB test file, and submitted — the case was created and the upload reached the real scan step (failing only because ClamAV isn't running locally, an unrelated known dev-environment gap) instead of crashing on body size. Lint, typecheck and the full test suite (70 tests) still pass.
+
+## Google Calendar subscription: fixed a timezone bug and a routing bug (2026-11-12)
+
+- **Routing bug**: `proxy.ts`'s blanket "every `/api/*` route needs a session cookie" check was silently 307-redirecting the `.ics` calendar feed to `/login` — since an external calendar app never carries a session cookie, by design. This means the "subscribe to Google Calendar" feature had likely never worked for a real external caller, only for a logged-in browser tab making the request with cookies attached. Added it to a short allowlist of routes that authenticate themselves (an `icsToken` query param, here).
+- **Timezone bug**: the `ics` library defaults `startInputType`/`endInputType` to `"local"` (the server process's own timezone) when not set explicitly — the feed's times were only ever correct by accident, because Vercel's servers happen to run in UTC. Now pinned to `"utc"` explicitly.
+- Also added calendar branding (`calName`, `productId`) and a `Cache-Control`/`X-PUBLISHED-TTL` hint, and the Calendar page's subscribe button now shows clear step-by-step instructions for Google Calendar and Outlook/Apple instead of just a raw URL.
+
+Verified live: the `.ics` feed fetched with a bare `curl` (no cookies) now returns real calendar data instead of a login redirect.
+
+## Fixed: changing an email silently reset the password right after (2026-11-12)
+
+Reported live: set a custom password for an Admin, then changed their email — logging in with the new password failed with "Incorrect email or password". Root cause: `updateAdminEmail`/`updateUserEmail` always ended by calling `sendAdminInvite`/`sendInvite` to give the person "a way back in" at the new address. In this dev environment `DEMO_LOGIN_PASSWORD` is set, so that call's demo-mode branch unconditionally overwrote the account's password with the shared demo password — clobbering whatever password had just been set, including seconds earlier by the new "reset password" feature. (In production, with no demo password set, this specific overwrite can't happen — the real branch only *sends a reset link*, it never touches the existing hash — but the underlying assumption, that an email change always means the account needs a fresh credential, was still wrong.)
+
+Fix: both actions now check whether the account already has a credential (`Account` row) before re-inviting. An account that already has a password keeps it — email changes alone never touch it. The invite/reset-link step only fires for a still-pending, never-activated account.
+
+Verified live: set a custom password for Head of Legal, then changed their email — signed in immediately afterward with the new email and that same custom password, first try.
+
+## Notification emails are best-effort, not crash-on-failure (2026-11-12)
+
+Reported live: changing an email or resetting a password from the new People page crashed with a Next.js runtime error (`connect ECONNREFUSED 127.0.0.1:1026` — Mailpit/Docker not running locally). The real bug wasn't the missing local mail server; it's that every notification email that follows an *already-committed* mutation (invite sent, "your email/password was changed") was `await`ed directly, so a mail outage turned a successful action into a hard crash. New `sendBestEffort()` in `mailer.ts` wraps exactly those sends — catches and logs instead of throwing — applied everywhere that pattern existed: `sendInvite` (createLawyer, resendInvite, inviteAdmin, and the email-change paths' re-invite step) and the email/password-changed notices in `users/actions.ts`, `superadmin/actions.ts`, `profile/actions.ts`. Deliberately **not** applied to a mail send someone is actively waiting on as their only feedback (Better Auth's own reset-password flow, the invite link itself) — that should still surface a failure.
+
+Verified live: changed an Admin's email and reset a Lawyer's password from the People page with Mailpit still down — both now return success (200, toast shown, table updates) instead of crashing, with the failure logged server-side instead.
+
+## Superadmin sidebar: People / Cases / Metrics, read-only (2026-11-12)
+
+The multi-tenant scaffolding (Organisation, invite-an-Admin) is real but this product runs for one organisation only — **PROJECT_SPEC §4 revised** to say so plainly, and the Superadmin sidebar now reflects that reality instead of just "Organisations": three new read-only pages, each resolving "the" organisation directly via a new `theOrganization()` helper (`superadmin/the-org.ts`) rather than making Superadmin pick one first.
+
+- **People** (`superadmin/people/`) — every Admin and Lawyer, name/email/role/status/last-signed-in. The only actions here are the recovery ones: change an Admin's email (existing), and a newly **generalised** password reset that now covers Lawyers too — `setAdminPassword` renamed to `resetUserPassword`, role check widened from "must be ADMIN" to "ADMIN or LAWYER". Framed as exceptional, not routine: a visible warning box ("Special case only — the Admin should normally handle this") on the Lawyer path, since day-to-day password resets stay the Admin's job within their own organisation.
+- **Cases** (`superadmin/cases/`) — every matter, read-only table (reference, category, stage, priority, lead, status). No links into individual case pages — Superadmin's `organizationId` is `null` by design, so those pages would just 404; this stays visibility-only, deliberately not reopening per-case access control (chat, documents, etc.).
+- **Metrics** (`superadmin/metrics/`) — reuses the real `loadDashboard()` the Admin/Lawyer dashboard already runs (same KPIs, stage/risk breakdown, attention & deadline lists), rendered without any of the dashboard's own links.
+
+Also fixed a latent nav bug this surfaced: `titleFor()` and the sidebar's active-link highlighting both used first-match / independent prefix checks, so a sub-path like `/superadmin/people` would resolve to or also highlight the shorter `/superadmin` entry. Both now pick the *longest* matching href.
+
+Verified live: all three pages render real seeded data under the correctly-highlighted sidebar item; reset a Lawyer's password end-to-end (DB hash updated, `mustChangePassword: true`, sessions revoked, audit row) — confirming the widened role check actually works, not just type-checks; the existing Organisations page and its email/password dialogs still work after the rename.
+
+## Profile page: self-service email change (2026-11-12)
+
+Added a new `updateMyEmail` action (`profile/actions.ts`) and an `EmailRow` in the Security card — any signed-in user, including Superadmin, can now change their own sign-in email. Unlike an administrator changing someone *else's* email, no reset link is sent here: the person already knows their own password, so they just sign back in at the new address. Still revokes every session (this one included) and emails the old address a notice, same trust level as the other email-change paths added today.
+
+Verified live as the seeded Admin: changed email via the Profile page, confirmed the database updated and reverted the test value back afterwards.
+
+## Superadmin can set a new password for an Admin (2026-11-12)
+
+No one can ever see an existing password — it's a one-way hash (`src/lib/auth.ts`), by design, even for Superadmin — but a new `resetUserPassword` action (`superadmin/actions.ts`) lets Superadmin set a *new* one directly for an org's Admin (or, per the People page above, any Lawyer too): the recovery path for when email isn't working either. Forces `mustChangePassword` and revokes sessions, same trust level as the email-change feature above; shares the new `setUserPassword` helper (`demo-login.ts`) with the existing demo-password flow, and the same `minPasswordLength()` policy Better Auth itself enforces.
+
+Verified live: set a new password for Head of Legal, confirmed in the database (hash updated, `mustChangePassword: true`, sessions dropped to 0, audit row written), then signed in with the new password and landed on the forced "Change your password" screen as expected.
+
+## Admin/Superadmin can change a locked-out user's email (2026-11-12)
+
+No schema change. Email was previously editable nowhere — Admin could fix a lawyer's/Admin's name/phone/title but not their sign-in email, and Superadmin had no way to fix an Admin at all. New `updateUserEmail` action (`users/actions.ts`) lets an Admin change the email of anyone in their organisation (Admin or Lawyer) from the user detail page; new `updateAdminEmail` action (`superadmin/actions.ts`) lets Superadmin do the same for an Admin specifically — its escape hatch when an org's only Admin is locked out. Both: reject a conflicting email, set `emailVerified: false`, revoke every session (same trust level as a password reset), write a `user.email.change` audit row, email the **old** address a security notice (new `sendEmailChangedEmail` in `mailer.ts`), and send the **new** address the same reset-password link used for invites — no self-service email change exists for others, this is an administrator action only.
+
+Verified live: changed a lawyer's email via Admin's Users page — DB row updated, audit row written, sessions dropped to 0; the Superadmin → Organisation → "Change email" dialog opens pre-filled and wired to the same pattern for an Admin account.
+
+Also created the platform Superadmin on the live production database (`scripts/bootstrap-superadmin.ts`, a new self-contained one-off separate from `prisma/seed.ts`'s demo data) — `mustChangePassword: true`, so it's forced to change on first real sign-in and can always use "Forgot password" for a reset link.
+
 ## Invitations: one working link, visible status, welcome card (2026-11-08)
 
 Closes the gaps in the real invite-link flow (FLOWS §3). With `DEMO_LOGIN_PASSWORD` set, invites still email the shared prototype password exactly as before.

@@ -5,8 +5,36 @@ import { db } from "@/lib/db";
 import { requireRole } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { digestSchema, notificationPreferenceSchema } from "@/lib/validation/profile";
+import { updateOwnEmailSchema } from "@/lib/validation/users";
+import { sendBestEffort, sendEmailChangedEmail } from "@/lib/mailer";
 
 type Result = { ok: true } | { error: string };
+
+/**
+ * Self-service email change. Unlike an administrator changing someone else's email (see
+ * users/actions.ts and superadmin/actions.ts), the person already knows their own password,
+ * so no reset link is needed — they just sign back in at the new address. Still revokes every
+ * session (including this one, per the same trust level as a password change) and notifies
+ * the old address, in case it wasn't really them. Any signed-in role, including Superadmin.
+ */
+export async function updateMyEmail(raw: unknown) {
+  const me = await requireRole();
+
+  const parsed = updateOwnEmailSchema.safeParse(raw);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter a valid email." };
+  const { email } = parsed.data;
+  if (email === me.email) return;
+
+  const conflict = await db.user.findUnique({ where: { email } });
+  if (conflict && !conflict.deletedAt && conflict.id !== me.id) return { error: "Someone else already uses this email." };
+
+  const before = me.email;
+  await db.user.update({ where: { id: me.id }, data: { email, emailVerified: false } });
+  await db.session.deleteMany({ where: { userId: me.id } });
+  await writeAudit({ userId: me.id, action: "user.email.change", entity: "User", entityId: me.id, before: { email: before }, after: { email } });
+
+  await sendBestEffort(sendEmailChangedEmail(before, me.name, email));
+}
 
 /**
  * Turns one notification type on or off for the signed-in user, per channel (spec §5.9: users can

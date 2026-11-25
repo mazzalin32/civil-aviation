@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { CHAT_UNREAD_EMAIL_RULE } from "@/lib/notify";
 import { formatDate } from "@/lib/time";
 import { DigestSetting, NotificationPreferences, type PreferenceRow } from "./notification-preferences";
+import { EmailRow } from "./email-row";
 
 export const metadata = { title: "Profile & preferences" };
 
@@ -74,7 +75,7 @@ export default async function ProfilePage() {
                 {user.role !== "SUPERADMIN" && <Fact label="Practising certificate" value={me.practisingCertNo} />}
                 {user.role !== "SUPERADMIN" && <Fact label="Certificate expires" value={me.certExpiry ? formatDate(me.certExpiry) : null} />}
               </dl>
-              <p className="m-0 mt-3 text-xs text-text-muted">To change these details, ask the Head of Legal.</p>
+              <p className="m-0 mt-3 text-xs text-text-muted">To change these other details, ask the Head of Legal.</p>
             </CardContent>
           </Card>
 
@@ -83,6 +84,7 @@ export default async function ProfilePage() {
               <CardTitle>Security</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
+              <EmailRow email={user.email} />
               <div className="flex items-center gap-3">
                 <KeyRound className="size-4 shrink-0 text-text-muted" />
                 <div className="min-w-0 flex-1">

@@ -18,3 +18,12 @@ export const createLawyerSchema = z.object({
 export const updateLawyerSchema = createLawyerSchema.omit({ email: true }).extend({
   id: z.string().min(1),
 });
+
+export const updateUserEmailSchema = z.object({
+  id: z.string().min(1),
+  email: z.email(),
+});
+
+export const updateOwnEmailSchema = z.object({
+  email: z.email(),
+});

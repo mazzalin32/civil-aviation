@@ -60,17 +60,28 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: "/users", label: "Users & Access", icon: "users", section: "Administration", quickAdd: { href: "/users?new=1", label: "Add lawyer" } },
     { href: "/settings", label: "Settings", icon: "settings", section: "Administration" },
   ],
-  // Platform-level: manages organisations and their Admins, not any one org's legal work.
-  SUPERADMIN: [{ href: "/superadmin", label: "Organisations", icon: "org", section: "Workspace", quickAdd: { href: "/superadmin/new", label: "New organisation" } }],
+  // Platform-level. In practice this runs for one organisation only (PROJECT_SPEC §4,
+  // revised 2026-11-12): People/Cases/Metrics are read-only visibility into it; Organisations
+  // keeps the Admin-management + email/password-recovery actions, and the multi-tenant
+  // "add another one" path, unused today, stays reachable rather than removed.
+  SUPERADMIN: [
+    { href: "/superadmin", label: "Organisations", icon: "org", section: "Workspace" },
+    { href: "/superadmin/people", label: "People", icon: "users", section: "Workspace" },
+    { href: "/superadmin/cases", label: "Cases", icon: "cases", section: "Workspace" },
+    { href: "/superadmin/metrics", label: "Metrics", icon: "reports", section: "Insights" },
+  ],
 };
 
 export function homePathFor(role: Role) {
   return NAV[role][0]?.href ?? "/dashboard";
 }
 
-/** Page title for the top bar, derived from the nav so it never drifts. */
+/** Page title for the top bar, derived from the nav so it never drifts. Picks the longest
+ *  matching href — so "/superadmin/people" resolves to "People", not the shorter, also
+ *  prefix-matching "/superadmin" ("Organisations"). */
 export function titleFor(pathname: string, role: Role) {
   if (pathname.startsWith("/profile")) return "Profile & preferences";
-  const item = NAV[role].find((n) => pathname === n.href || pathname.startsWith(n.href + "/"));
+  const matches = NAV[role].filter((n) => pathname === n.href || pathname.startsWith(n.href + "/"));
+  const item = matches.sort((a, b) => b.href.length - a.href.length)[0];
   return item?.label ?? "";
 }

@@ -34,26 +34,53 @@ export async function GET(request: NextRequest) {
     }),
   ]);
 
+  // startInputType/startOutputType default to "local" in the `ics` library — i.e. whatever
+  // timezone the server process happens to be running in, not necessarily UTC. These
+  // timestamps are already UTC (CLAUDE.md), so both must be pinned explicitly: without this,
+  // the feed only renders correctly by accident, on a host whose local TZ is UTC.
   const events: EventAttributes[] = [
     ...entries.map((e): EventAttributes =>
       e.endsAt
-        ? { uid: `entry-${e.id}@caa-legal`, title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title, start: toDateArray(e.startsAt), end: toDateArray(e.endsAt) }
-        : { uid: `entry-${e.id}@caa-legal`, title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title, start: toDateArray(e.startsAt), duration: { hours: 1 } },
+        ? {
+            uid: `entry-${e.id}@caa-legal`,
+            title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title,
+            start: toDateArray(e.startsAt),
+            startInputType: "utc",
+            end: toDateArray(e.endsAt),
+            endInputType: "utc",
+          }
+        : {
+            uid: `entry-${e.id}@caa-legal`,
+            title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title,
+            start: toDateArray(e.startsAt),
+            startInputType: "utc",
+            duration: { hours: 1 },
+          },
     ),
     ...tasks.map(
       (t): EventAttributes => ({
         uid: `task-${t.id}@caa-legal`,
         title: t.matter ? `${t.matter.reference} — Task due` : "Task due",
         start: toDateArray(t.dueAt),
+        startInputType: "utc",
         duration: { minutes: 30 },
       }),
     ),
   ];
 
-  const { error, value } = createEvents(events);
+  const { error, value } = createEvents(events, {
+    calName: "CAA Legal",
+    productId: "-//CAA Legal//Case Calendar//EN",
+  });
   if (error || !value) return new NextResponse("Could not generate calendar", { status: 500 });
 
   return new NextResponse(value, {
-    headers: { "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'attachment; filename="caa-legal.ics"' },
+    headers: {
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="caa-legal.ics"',
+      // Google ignores this hint and polls on its own schedule regardless, but it's still
+      // correct iCal practice — and it's honoured by Outlook/Apple Calendar.
+      "Cache-Control": "private, max-age=1800",
+    },
   });
 }

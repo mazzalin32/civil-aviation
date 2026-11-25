@@ -6,9 +6,10 @@ import { db } from "@/lib/db";
 import { requireRole } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { Role } from "@/generated/prisma/client";
-import { createLawyerSchema, updateLawyerSchema } from "@/lib/validation/users";
+import { createLawyerSchema, updateLawyerSchema, updateUserEmailSchema } from "@/lib/validation/users";
 import { sendInvite } from "@/lib/invites";
 import { cancelPasswordLinks, PASSWORD_LINK_PREFIX } from "@/lib/password-links";
+import { sendBestEffort, sendEmailChangedEmail } from "@/lib/mailer";
 
 const idSchema = z.string().min(1).max(64);
 
@@ -91,6 +92,43 @@ export async function updateLawyer(formData: FormData) {
   if (!before || before.organizationId !== admin.organizationId) return { error: "That user no longer exists." };
   const updated = await db.user.update({ where: { id }, data: { name, ...fields(rest) } });
   await writeAudit({ userId: admin.id, action: "user.update", entity: "User", entityId: id, before, after: updated });
+  await reload();
+}
+
+/**
+ * Changing sign-in email is its own action, not a field on updateLawyer, because it has to
+ * revoke sessions and re-verify identity, not just save a profile field (same trust level as
+ * a password reset). Works for an Admin fixing another Admin's email too — this page already
+ * serves both roles within the organisation (see users/[id]/page.tsx).
+ */
+export async function updateUserEmail(raw: unknown) {
+  const admin = await requireRole("ADMIN");
+  const parsed = updateUserEmailSchema.safeParse(raw);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter a valid email." };
+  const { id, email } = parsed.data;
+
+  const target = await db.user.findUnique({ where: { id } });
+  if (!target || target.deletedAt || target.organizationId !== admin.organizationId) return { error: "That user no longer exists." };
+  if (target.email === email) return;
+
+  const conflict = await db.user.findUnique({ where: { email } });
+  if (conflict && !conflict.deletedAt && conflict.id !== id) return { error: "Someone else already uses this email." };
+
+  // Only a never-activated account (no credential yet) needs a fresh invite — anyone who
+  // already has a password keeps it; sendInvite's demo-mode branch would otherwise silently
+  // overwrite whatever password they (or an admin) just set (found live, 2026-11-12).
+  const hasAccount = await db.account.findFirst({ where: { userId: id, providerId: "credential" }, select: { id: true } });
+
+  const before = target.email;
+  const updated = await db.user.update({ where: { id }, data: { email, emailVerified: false } });
+  await db.session.deleteMany({ where: { userId: id } });
+  await cancelPasswordLinks(id);
+  await writeAudit({ userId: admin.id, action: "user.email.change", entity: "User", entityId: id, before: { email: before }, after: { email } });
+
+  await sendBestEffort(sendEmailChangedEmail(before, target.name, email));
+  if (!hasAccount) await sendInvite(updated);
+
+  revalidatePath(`/users/${id}`);
   await reload();
 }
 

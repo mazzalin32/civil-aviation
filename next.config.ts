@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Silence Turbopack's workspace-root guess: a sibling pnpm-workspace.yaml isn't ours.
   turbopack: { root: process.cwd() },
+  // Server Actions default to a 1MB request body — document uploads (case/contract
+  // documents-actions.ts) validate against MAX_UPLOAD_BYTES (25MB, lib/validation/document.ts)
+  // but were hitting this lower transport-level cap first, failing with a cryptic
+  // "Body exceeded 1 MB limit" runtime error on any real document (2026-11-12).
+  experimental: { serverActions: { bodySizeLimit: "26mb" } },
   // Baseline headers now; strict CSP and rate limiting land in Phase 13 (hardening).
   async headers() {
     return [

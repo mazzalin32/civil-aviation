@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { auth } from "./auth";
 import { demoLoginPassword, setDemoLoginPassword } from "./demo-login";
-import { sendLawyerReadyEmail } from "./mailer";
+import { sendBestEffort, sendLawyerReadyEmail } from "./mailer";
 
 /**
  * Invitations (FLOWS §3, spec §4). An invite is Better Auth's single-use password link
@@ -18,8 +18,11 @@ export async function sendInvite(user: { id: string; email: string; name: string
   const shared = demoLoginPassword();
   if (shared) {
     await setDemoLoginPassword(user.id);
-    await sendLawyerReadyEmail(user.email, user.name, shared);
+    // Best-effort: the account is already created/updated by the time this runs, and there's
+    // a "Resend invite" action for exactly this case, so a mail outage here shouldn't crash
+    // an otherwise-successful action (found live, 2026-11-12, with Mailpit down locally).
+    await sendBestEffort(sendLawyerReadyEmail(user.email, user.name, shared));
     return;
   }
-  await auth.api.requestPasswordReset({ body: { email: user.email, redirectTo: "/activate" }, headers: await headers(), asResponse: false });
+  await sendBestEffort(auth.api.requestPasswordReset({ body: { email: user.email, redirectTo: "/activate" }, headers: await headers(), asResponse: false }));
 }
