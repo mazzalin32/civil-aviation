@@ -35,3 +35,23 @@ export function timeAgo(date: Date, now: Date = new Date()) {
 export function formatUGX(amount: number | bigint) {
   return `UGX ${new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigits: 0 }).format(amount)}`;
 }
+
+/**
+ * Due dates (tasks, deadlines) are calendar days: a date-only "25 Nov" is stored as midnight UTC
+ * that day, which is already 03:00 in Kampala — so `dueAt < now` flagged things "Overdue" from
+ * 3am on the very day they were due. Something is overdue once its Kampala day has *ended*:
+ * stored before midnight-UTC of today's Kampala date. Use this cutoff for in-memory checks and
+ * for database `lt` filters alike, so a count and the badges next to it always agree.
+ */
+export function overdueCutoff(now: Date = new Date()): Date {
+  return new Date(`${kampalaDate(now)}T00:00:00.000Z`);
+}
+
+/** The Kampala calendar date of an instant, as YYYY-MM-DD (e.g. for all-day calendar items). */
+export function kampalaDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: APP_TIME_ZONE }).format(date);
+}
+
+export function isOverdue(due: Date | string, now: Date = new Date()): boolean {
+  return new Date(due).getTime() < overdueCutoff(now).getTime();
+}

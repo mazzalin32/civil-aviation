@@ -88,6 +88,12 @@ export async function pickOption(page: Page, trigger: Locator, optionText?: stri
   await (optionText ? options.filter({ hasText: optionText }).first() : options.first()).click();
 }
 
+/** The control for a form field by its `name` — a native <select>, or the button of the custom
+ *  combobox (which keeps the value in a hidden input of that name). Pass it to pickOption. */
+export function fieldByName(scope: Page | Locator, name: string) {
+  return scope.locator(`select[name="${name}"], div:has(> input[type="hidden"][name="${name}"]) > button`).first();
+}
+
 /** First *visible* element with this text — names also sit in hidden <option>s of team pickers. */
 export function seen(page: Page, text: string) {
   return page.getByText(text).filter({ visible: true }).first();

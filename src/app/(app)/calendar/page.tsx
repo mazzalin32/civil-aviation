@@ -1,3 +1,4 @@
+import { kampalaDate } from "@/lib/time";
 import { requireRole } from "@/lib/authz";
 import { db } from "@/lib/db";
 import { CalendarKind } from "@/generated/prisma/client";
@@ -59,8 +60,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       id: e.id,
       type: "entry" as const,
       title: e.matter ? `${e.matter.reference} — ${e.title}` : e.title,
-      start: e.startsAt.toISOString(),
-      end: e.endsAt ? e.endsAt.toISOString() : undefined,
+      // Deadlines are days, not times: an all-day item on its Kampala date (it showed as "3:00am").
+      ...(e.kind === "DEADLINE"
+        ? { start: kampalaDate(e.startsAt), end: undefined, allDay: true }
+        : { start: e.startsAt.toISOString(), end: e.endsAt ? e.endsAt.toISOString() : undefined, allDay: false }),
       color: KIND_COLOR[e.kind],
       matterId: e.matter?.id ?? null,
       kind: e.kind,
@@ -77,8 +80,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       id: t.id,
       type: "task" as const,
       title: t.matter ? `${t.matter.reference} — ${t.title}` : t.title,
-      start: t.dueAt.toISOString(),
+      start: kampalaDate(t.dueAt),
       end: undefined,
+      allDay: true,
       color: "var(--text-muted)",
       matterId: t.matter?.id ?? null,
       kind: "TASK" as const,

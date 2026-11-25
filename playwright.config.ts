@@ -25,5 +25,8 @@ export default defineConfig({
     navigationTimeout: 60_000,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // Voice notes and video calls: a fake camera/mic (a beep + test pattern), permission granted.
+    permissions: ["microphone", "camera"],
+    launchOptions: { args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] },
   },
 });

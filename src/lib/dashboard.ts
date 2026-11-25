@@ -1,3 +1,4 @@
+import { overdueCutoff } from "@/lib/time";
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
@@ -51,6 +52,7 @@ export async function loadDashboard(user: CurrentUser, now: Date): Promise<Omit<
   const scope = matterScope(user.organizationId);
   const activeWhere: Prisma.MatterWhereInput = { ...scope, status: { in: [...ACTIVE_STATUSES] } };
   const in30 = new Date(now.getTime() + 30 * 86_400_000);
+  const cutoff = overdueCutoff(now); // due dates are days: overdue once that Kampala day has ended
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
   const deadlineWhere: Prisma.CalendarEntryWhereInput = {
@@ -71,10 +73,10 @@ export async function loadDashboard(user: CurrentUser, now: Date): Promise<Omit<
   ] = await Promise.all([
     db.matter.count({ where: { ...scope, status: "OPEN" } }),
     db.task.count({
-      where: { status: "OPEN", dueAt: { lt: now }, matter: activeWhere },
+      where: { status: "OPEN", dueAt: { lt: cutoff }, matter: activeWhere },
     }),
-    db.calendarEntry.count({ where: { ...deadlineWhere, startsAt: { lt: now } } }),
-    db.calendarEntry.count({ where: { ...deadlineWhere, startsAt: { gte: now, lte: in30 } } }),
+    db.calendarEntry.count({ where: { ...deadlineWhere, startsAt: { lt: cutoff } } }),
+    db.calendarEntry.count({ where: { ...deadlineWhere, startsAt: { gte: cutoff, lte: in30 } } }),
     db.matter.count({ where: { ...activeWhere, priority: { in: [...HIGH_RISK] } } }),
     db.matter.count({ where: { ...activeWhere, priority: { in: [...HIGH_RISK] }, createdAt: { gte: monthStart } } }),
     db.matter.findMany({
@@ -128,7 +130,7 @@ export async function loadDashboard(user: CurrentUser, now: Date): Promise<Omit<
     .sort((a, b) => (orderByName.get(a.name) ?? 99) - (orderByName.get(b.name) ?? 99) || b.count - a.count);
 
   const highRiskIds = new Set(activeMatters.filter((m) => m.priority === "HIGH" || m.priority === "URGENT").map((m) => m.id));
-  const overdueMatterIds = new Set(deadlineRows.filter((d) => d.startsAt < now && d.matterId).map((d) => d.matterId as string));
+  const overdueMatterIds = new Set(deadlineRows.filter((d) => d.startsAt < cutoff && d.matterId).map((d) => d.matterId as string));
   const attention: AttentionRow[] = [];
   const seen = new Set<string>();
   for (const m of activeMatters) {
@@ -199,7 +201,7 @@ export async function loadDashboard(user: CurrentUser, now: Date): Promise<Omit<
         reference: d.matter!.reference,
         dueAt: d.startsAt.toISOString(),
         priority: d.matter!.priority,
-        overdue: d.startsAt < now,
+        overdue: d.startsAt < cutoff,
       })),
     overdueDeadlineCount: awaitingDeadlines,
   };

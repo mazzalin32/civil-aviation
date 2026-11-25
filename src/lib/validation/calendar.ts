@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
+// A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
+// treat that as empty too, or the whole form fails with a bare "Invalid input".
+const optionalText = (max: number) => z.preprocess((v) => v ?? undefined, z.string().trim().max(max).optional().or(z.literal("")));
 
 export const personalEntrySchema = z.object({
   title: z.string().trim().min(1, "Enter a title").max(200),

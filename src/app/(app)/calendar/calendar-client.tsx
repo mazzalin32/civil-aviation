@@ -27,6 +27,8 @@ export type CalendarEvent = {
   title: string;
   start: string;
   end?: string;
+  /** Deadlines and tasks are due on a day: `start` is then a YYYY-MM-DD date, not an instant. */
+  allDay: boolean;
   color: string;
   matterId: string | null;
   kind: string;
@@ -72,6 +74,7 @@ export function CalendarClient({
         title: e.title,
         start: e.start,
         end: e.end,
+        allDay: e.allDay,
         color: e.color,
         classNames: e.status === "DONE" ? ["fc-event-done"] : [],
       })),
@@ -188,7 +191,9 @@ export function CalendarClient({
             <div>
               <p className="m-0 text-[15px] font-semibold">{selected.title}</p>
               <p className="m-0 text-[13px] text-text-muted">
-                {formatDate(new Date(selected.start), { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
+                {selected.allDay
+                  ? formatDate(new Date(`${selected.start}T00:00:00Z`), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+                  : formatDate(new Date(selected.start), { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

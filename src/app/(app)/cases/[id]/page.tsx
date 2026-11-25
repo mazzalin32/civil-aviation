@@ -1,3 +1,4 @@
+import { isOverdue } from "@/lib/time";
 import { notFound } from "next/navigation";
 import { Lock } from "lucide-react";
 import { db } from "@/lib/db";
@@ -205,7 +206,7 @@ export default async function CasePage({
             stageTotal: stages.length,
             daysOpen,
             openTasks: tasksRaw.filter((t) => t.status === "OPEN").length,
-            overdueTasks: tasksRaw.filter((t) => t.status === "OPEN" && t.dueAt.getTime() < nowMs).length,
+            overdueTasks: tasksRaw.filter((t) => t.status === "OPEN" && isOverdue(t.dueAt)).length,
             documents: documentCount,
             messages: messageCount,
             nextDeadline: (() => {

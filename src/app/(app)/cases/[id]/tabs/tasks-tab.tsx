@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
-import { formatDate } from "@/lib/time";
+import { formatDate, isOverdue } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { addTask, completeTask, deleteTask, markTaskNotApplicable, reopenTask } from "./tasks-actions";
 import { toast, withToast } from "@/components/ui/toast";
@@ -110,7 +110,7 @@ export function TasksTab({
       ) : (
         <div className="grid gap-2">
           {[...open, ...done].map((t) => {
-            const overdue = t.status === "OPEN" && new Date(t.dueAt) < new Date();
+            const overdue = t.status === "OPEN" && isOverdue(t.dueAt);
             const canToggle = canMutate || t.assigneeId === currentUserId;
             return (
               <div key={t.id} className="flex items-center gap-3 rounded-card border border-border p-3">

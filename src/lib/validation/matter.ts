@@ -26,7 +26,9 @@ export const PARTY_TYPES = ["Individual", "Company", "Government body", "Non-pro
 export const JURISDICTIONS = ["Civil", "Criminal", "Commercial", "Employment / Industrial", "Constitutional", "Administrative", "Arbitration", "Other"] as const;
 export const REPRESENTATION_STATUSES = ["In-house counsel", "External counsel", "In-house and external counsel", "Not yet assigned"] as const;
 
-const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
+// A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
+// treat that as empty too, or the whole form fails with a bare "Invalid input".
+const optionalText = (max: number) => z.preprocess((v) => v ?? undefined, z.string().trim().max(max).optional().or(z.literal("")));
 const optionalDate = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date").optional().or(z.literal(""));
 
 /** Step 1 — Matter identification. The reference itself is generated on submit, never typed. */

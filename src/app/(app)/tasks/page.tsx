@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState } from "@/components/app/empty-state";
-import { formatDate } from "@/lib/time";
+import { formatDate, isOverdue } from "@/lib/time";
 import { NewTask } from "./new-task";
 import { cn } from "@/lib/utils";
 
@@ -65,7 +65,7 @@ export default async function Page() {
         <Card>
           <ul className="m-0 grid list-none divide-y divide-border p-0">
             {tasks.map((t) => {
-              const overdue = t.dueAt < now;
+              const overdue = isOverdue(t.dueAt, now);
               return (
                 <li key={t.id}>
                   <Link href={`/cases/${t.matter.id}?tab=tasks`} className="flex items-center gap-3 px-5 py-3.5 hover:bg-surface-muted">

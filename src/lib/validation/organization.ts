@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { minPasswordLength } from "@/lib/demo-login";
 
-const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
+// A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
+// treat that as empty too, or the whole form fails with a bare "Invalid input".
+const optionalText = (max: number) => z.preprocess((v) => v ?? undefined, z.string().trim().max(max).optional().or(z.literal("")));
 const hexColor = z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, "Use a hex colour like #4169E1").optional().or(z.literal(""));
 
 export const createOrganizationSchema = z.object({

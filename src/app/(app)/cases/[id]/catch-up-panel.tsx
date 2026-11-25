@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { Avatar } from "@/components/app/avatar";
 import { SlideOver } from "@/components/ui/slide-over";
-import { formatDate, formatUGX } from "@/lib/time";
+import { formatDate, formatUGX, isOverdue } from "@/lib/time";
 import { UCAA_POSITIONS } from "@/lib/validation/matter";
 import { updateSummary, updateSourceUrl } from "./actions";
 import { ReassignDialog } from "./reassign-dialog";
@@ -116,7 +116,7 @@ export function CatchUpPanel({
             label="Next deadline"
             value={snapshot.nextDeadline ? formatDate(new Date(snapshot.nextDeadline.dueAt)) : "None open"}
             hint={snapshot.nextDeadline?.title}
-            tone={snapshot.nextDeadline && new Date(snapshot.nextDeadline.dueAt).getTime() < now ? "danger" : undefined}
+            tone={snapshot.nextDeadline && isOverdue(snapshot.nextDeadline.dueAt) ? "danger" : undefined}
           />
           <Tile
             href={`/cases/${matterId}?tab=tasks`}
@@ -233,7 +233,7 @@ export function CatchUpPanel({
           ) : (
             <ul className="m-0 grid list-none gap-2 p-0">
               {deadlines.map((d) => {
-                const overdue = new Date(d.dueAt).getTime() < now;
+                const overdue = isOverdue(d.dueAt);
                 return (
                   <li key={d.id} className="flex items-center justify-between gap-2 text-[13px]">
                     <span className="min-w-0 truncate">{d.title}</span>

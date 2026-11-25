@@ -1,3 +1,4 @@
+import { kampalaDate } from "@/lib/time";
 import { NextResponse, type NextRequest } from "next/server";
 import { createEvents, type EventAttributes } from "ics";
 import { db } from "@/lib/db";
@@ -38,9 +39,26 @@ export async function GET(request: NextRequest) {
   // timezone the server process happens to be running in, not necessarily UTC. These
   // timestamps are already UTC (CLAUDE.md), so both must be pinned explicitly: without this,
   // the feed only renders correctly by accident, on a host whose local TZ is UTC.
+  // Deadlines and tasks are due on a *day*: an all-day event on its Kampala date (DTSTART;VALUE=DATE),
+  // not a 3am slot — date-only values are stored as midnight UTC, which is 03:00 in Kampala.
+  const allDay = (d: Date) => {
+    const [y, m, day] = kampalaDate(d).split("-").map(Number);
+    const next = new Date(Date.UTC(y, m - 1, day + 1));
+    return {
+      start: [y, m, day] as [number, number, number],
+      end: [next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate()] as [number, number, number],
+    };
+  };
+
   const events: EventAttributes[] = [
     ...entries.map((e): EventAttributes =>
-      e.endsAt
+      e.kind === "DEADLINE"
+        ? {
+            uid: `entry-${e.id}@caa-legal`,
+            title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title,
+            ...allDay(e.startsAt),
+          }
+        : e.endsAt
         ? {
             uid: `entry-${e.id}@caa-legal`,
             title: e.matter ? `${e.matter.reference} — ${e.kind}` : e.title,
@@ -61,9 +79,7 @@ export async function GET(request: NextRequest) {
       (t): EventAttributes => ({
         uid: `task-${t.id}@caa-legal`,
         title: t.matter ? `${t.matter.reference} — Task due` : "Task due",
-        start: toDateArray(t.dueAt),
-        startInputType: "utc",
-        duration: { minutes: 30 },
+        ...allDay(t.dueAt),
       }),
     ),
   ];

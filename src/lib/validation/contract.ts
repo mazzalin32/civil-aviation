@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-const optionalText = (max: number) => z.string().trim().max(max).optional().or(z.literal(""));
+// A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
+// treat that as empty too, or the whole form fails with a bare "Invalid input".
+const optionalText = (max: number) => z.preprocess((v) => v ?? undefined, z.string().trim().max(max).optional().or(z.literal("")));
 const optionalDate = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date").optional().or(z.literal(""));
 
 /** Short intake for a Contract matter — deliberately not the 9-step litigation wizard, since

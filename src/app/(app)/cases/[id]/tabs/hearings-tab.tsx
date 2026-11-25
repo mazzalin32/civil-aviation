@@ -4,7 +4,7 @@ import { useState } from "react";
 import { CalendarClock, Check, Clock, Gavel, Handshake, Scale } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/lib/time";
+import { formatDate, isOverdue } from "@/lib/time";
 import { RecordOutcomeDialog, type OutcomeEntry } from "@/app/(app)/calendar/record-outcome-dialog";
 
 const KIND_ICON = { HEARING: Gavel, MENTION: CalendarClock, MEDIATION: Handshake, JUDGMENT: Scale, DEADLINE: Clock } as const;
@@ -40,7 +40,7 @@ export function HearingsTab({ entries, canMutate }: { entries: HearingRow[]; can
         const Icon = KIND_ICON[e.kind];
         const isPast = new Date(e.startsAt).getTime() < now;
         const needsOutcome = e.status === "OPEN" && isPast && e.kind !== "DEADLINE";
-        const overdue = e.status === "OPEN" && e.kind === "DEADLINE" && isPast;
+        const overdue = e.status === "OPEN" && e.kind === "DEADLINE" && isOverdue(e.startsAt);
         return (
           <div key={e.id} className="flex items-center gap-3 rounded-card border border-border p-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-muted text-text-muted">
