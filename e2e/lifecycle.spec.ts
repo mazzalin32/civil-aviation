@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { ACCOUNTS, acceptDialogs, expectPageOk, fieldByName, login, pickOption, seen, trackPageErrors } from "./helpers";
+import { ACCOUNTS, acceptDialogs, cleanupE2E, expectPageOk, fieldByName, login, pickOption, seen, trackPageErrors } from "./helpers";
 
 /** Today in Kampala as YYYY-MM-DD — the app's display zone, so "today" matches what it shows. */
 const todayKampala = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Kampala" }).format(new Date());
@@ -233,6 +233,8 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
     await pickOption(page, page.locator("#ev-type"));
     await page.locator("#ev-title").fill(eventTitle);
     await page.locator("form:has(#ev-title)").getByRole("button", { name: "Add event" }).click();
+    // Wait for the save to finish — leaving the page now would cancel it in flight.
+    await expect(page.getByText("Event added")).toBeVisible({ timeout: 30_000 });
     await page.goto(`${casePath}?tab=timeline`);
     await expect(seen(page, eventTitle)).toBeVisible();
 
@@ -377,10 +379,13 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
     const matterId = casePath.split("/").pop();
     await page.goto(`/chat?caseId=${matterId}`);
     await expect(seen(page, lawyerReply)).toBeVisible();
-    const box = page.locator("textarea:visible").last();
-    await box.fill(hubMessage);
-    await page.getByRole("button", { name: "Send" }).last().click();
-    await expect(seen(page, hubMessage)).toBeVisible();
+    // Retried: on the slower live site, text typed before the page finished loading is wiped when
+    // it does, and the click then sends nothing.
+    await expect(async () => {
+      await page.locator("textarea:visible").last().fill(hubMessage);
+      await page.getByRole("button", { name: "Send" }).last().click();
+      await expect(seen(page, hubMessage)).toBeVisible({ timeout: 6_000 });
+    }).toPass({ timeout: 60_000 });
 
     await page.goto("/calendar");
     await page.getByRole("button", { name: "Personal entry" }).click();
@@ -411,6 +416,16 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Delete user" }).click();
     await expect(page.locator("tbody tr", { hasText: lawyerName })).toHaveCount(0);
+  });
+
+  // Whatever happened above — pass or fail — leave no test records behind.
+  test.afterAll(async ({ browser }, testInfo) => {
+    const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
+    try {
+      await cleanupE2E(await context.newPage(), ACCOUNTS.admin);
+    } finally {
+      await context.close();
+    }
   });
 
   test("The deleted lawyer can no longer sign in", async ({ page }) => {

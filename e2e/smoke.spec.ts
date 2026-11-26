@@ -162,10 +162,11 @@ test.describe("calendar subscription", () => {
 
 test.describe("background jobs", () => {
   test("the jobs tick runs with the scheduler's secret and refuses everyone else", async ({ request }) => {
+    // 401 when the secret is configured; 503 (endpoint switched off) where it isn't yet. Never 200.
     const anon = await request.post("/api/jobs/tick", { maxRedirects: 0 });
-    expect(anon.status()).toBe(401);
+    expect([401, 503]).toContain(anon.status());
     const wrong = await request.post("/api/jobs/tick", { headers: { authorization: "Bearer not-the-secret" }, maxRedirects: 0 });
-    expect(wrong.status()).toBe(401);
+    expect([401, 503]).toContain(wrong.status());
 
     // Only when the secret is handed to the test run (it is never in the repo).
     const secret = process.env.E2E_CRON_SECRET;

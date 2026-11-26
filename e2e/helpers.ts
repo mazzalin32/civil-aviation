@@ -53,7 +53,8 @@ export async function login(page: Page, email: string, password: string, newPass
 
 /** A page rendered without hitting the error boundary, 404, a forbidden redirect or the login page. */
 export async function expectPageOk(page: Page, path: string) {
-  const response = await page.goto(path);
+  // A navigation can be aborted by the network on the live site (ERR_ABORTED) — try once more.
+  const response = await page.goto(path).catch(() => page.goto(path));
   expect(response?.status() ?? 0, `${path} HTTP status`).toBeLessThan(400);
   await page.waitForLoadState("domcontentloaded");
   const url = new URL(page.url());
@@ -102,4 +103,36 @@ export function seen(page: Page, text: string) {
 /** Accept every confirm() dialog for the rest of the test (destructive menu actions use them). */
 export function acceptDialogs(page: Page) {
   page.on("dialog", (d) => d.accept());
+}
+
+/**
+ * Removes every "E2E …" matter and lawyer through the Admin UI (the same Delete actions a person
+ * would use, so they're audited and soft-deleted like any other). Used after the lifecycle story
+ * — pass or fail — so a failing run never leaves test data behind on the live site.
+ */
+export async function cleanupE2E(page: Page, admin: { email: string; password: string }) {
+  acceptDialogs(page);
+  await login(page, admin.email, admin.password);
+
+  for (let i = 0; i < 20; i++) {
+    await page.goto("/cases");
+    await page.waitForLoadState("networkidle");
+    const row = page.getByText(/E2E Test Matter/).filter({ visible: true }).first();
+    if (!(await row.isVisible())) break;
+    await row.click();
+    await page.waitForURL(/\/cases\/(?!new)[^/?]+/, { timeout: 60_000 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete case" }).click();
+    await page.waitForURL(/\/cases$/, { timeout: 60_000 });
+  }
+
+  for (let i = 0; i < 20; i++) {
+    await page.goto("/users");
+    await page.waitForLoadState("networkidle");
+    const row = page.locator("tbody tr", { hasText: "E2E Lawyer" }).first();
+    if (!(await row.isVisible())) break;
+    await row.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete user" }).click();
+    await expect(row).toBeHidden({ timeout: 30_000 });
+  }
 }
