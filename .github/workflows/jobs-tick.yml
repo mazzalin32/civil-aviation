@@ -1,0 +1,30 @@
+# Drives the app's job runner (reminders, morning digest, unread-chat emails) on Vercel, where no
+# process stays alive to run it — see src/app/api/jobs/tick/route.ts. Every 5 minutes is GitHub's
+# shortest schedule (runs can start a few minutes late; reminders are day-based, so that's fine).
+# Needs the repository secret CRON_SECRET to match the Vercel production env var of that name.
+# Note: GitHub pauses scheduled workflows after 60 days without repository activity.
+name: Jobs tick
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: jobs-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run due jobs
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL || 'https://civil-aviation.vercel.app' }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 90 \
+            -X POST -H "Authorization: Bearer ${CRON_SECRET}" "${APP_URL}/api/jobs/tick"

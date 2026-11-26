@@ -5,6 +5,8 @@ import { Mic, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 
+const METER_BARS = 18;
+
 const CANDIDATE_MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg"];
 
 function pickSupportedMimeType(): string | undefined {
@@ -35,10 +37,50 @@ export function VoiceRecorder({
   const chunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Live waves while recording: an analyser on the mic stream feeds the bars below.
+  const [levels, setLevels] = useState<number[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const frameRef = useRef<number | null>(null);
+
+  function stopMeter() {
+    if (frameRef.current) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    void audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+    setLevels([]);
+  }
+
+  function startMeter(stream: MediaStream) {
+    try {
+      const ctx = new AudioContext();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      audioCtxRef.current = ctx;
+      const buf = new Uint8Array(analyser.fftSize);
+      let last = 0;
+      const tick = (t: number) => {
+        // ~12 updates a second is plenty, and keeps re-renders cheap.
+        if (t - last > 80) {
+          last = t;
+          analyser.getByteTimeDomainData(buf);
+          let peak = 0;
+          for (const v of buf) peak = Math.max(peak, Math.abs(v - 128) / 128);
+          setLevels((prev) => [...prev, Math.min(1, peak * 2.5)].slice(-METER_BARS));
+        }
+        frameRef.current = requestAnimationFrame(tick);
+      };
+      frameRef.current = requestAnimationFrame(tick);
+    } catch {
+      /* no meter — recording still works */
+    }
+  }
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+      void audioCtxRef.current?.close().catch(() => {});
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
@@ -68,6 +110,7 @@ export function VoiceRecorder({
       };
       recorder.start();
       recorderRef.current = recorder;
+      startMeter(stream);
       setRecording(true);
       setElapsed(0);
       timerRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -79,6 +122,7 @@ export function VoiceRecorder({
   function stop() {
     recorderRef.current?.stop();
     recorderRef.current = null;
+    stopMeter();
     setRecording(false);
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -87,18 +131,42 @@ export function VoiceRecorder({
   }
 
   return (
-    <button
-      type="button"
-      onClick={recording ? stop : start}
-      className={cn(
-        buttonClassName,
-        "text-text-muted hover:bg-surface-muted hover:text-text transition-colors",
-        recording && "bg-danger-soft text-danger hover:bg-danger-soft motion-safe:animate-pulse motion-reduce:animate-none",
+    <>
+      <button
+        type="button"
+        onClick={recording ? stop : start}
+        className={cn(
+          buttonClassName,
+          "text-text-muted transition-colors hover:bg-surface-muted hover:text-text",
+          recording &&
+            "bg-danger-soft text-danger hover:bg-danger-soft motion-safe:animate-pulse motion-reduce:animate-none",
+        )}
+        aria-label={recording ? "Stop recording" : "Record a voice note"}
+        title={recording ? `Recording ${formatElapsed(elapsed)} — click to stop` : "Record a voice note"}
+      >
+        {recording ? <Square className={cn(iconClassName, "fill-current")} /> : <Mic className={iconClassName} />}
+      </button>
+      {recording && (
+        <span
+          className="inline-flex shrink-0 items-center gap-2 self-center text-[12px] text-danger tabular-nums"
+          aria-live="polite"
+          data-testid="recording-meter"
+        >
+          <span className="flex h-6 w-[72px] items-center gap-[2px]" aria-hidden="true">
+            {Array.from({ length: METER_BARS }, (_, i) => {
+              const level = levels[i - (METER_BARS - levels.length)] ?? 0;
+              return (
+                <span
+                  key={i}
+                  className="w-[2px] flex-1 rounded-full bg-danger"
+                  style={{ height: `${Math.max(10, Math.round(level * 100))}%` }}
+                />
+              );
+            })}
+          </span>
+          {formatElapsed(elapsed)}
+        </span>
       )}
-      aria-label={recording ? "Stop recording" : "Record a voice note"}
-      title={recording ? `Recording ${formatElapsed(elapsed)} — click to stop` : "Record a voice note"}
-    >
-      {recording ? <Square className={cn(iconClassName, "fill-current")} /> : <Mic className={iconClassName} />}
-    </button>
+    </>
   );
 }

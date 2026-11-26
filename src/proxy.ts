@@ -18,7 +18,8 @@ const PUBLIC_PATHS = ["/login", "/forgot-password", "/activate", "/2fa"];
 // never carries a session cookie — an external calendar app polling the .ics feed. Without
 // this, the blanket session check below 307s it to /login before its own route handler ever
 // runs, which is exactly why a real external caller has never actually worked (2026-11-12).
-const SELF_AUTHENTICATING_API_PATHS = ["/api/calendar/feed.ics"];
+// The jobs tick likewise checks its own bearer secret (it's called by a scheduler, not a person).
+const SELF_AUTHENTICATING_API_PATHS = ["/api/calendar/feed.ics", "/api/jobs/tick"];
 
 function isPublic(pathname: string) {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"));

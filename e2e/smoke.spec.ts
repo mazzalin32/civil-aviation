@@ -159,3 +159,19 @@ test.describe("calendar subscription", () => {
     expect(bad.status()).toBe(401);
   });
 });
+
+test.describe("background jobs", () => {
+  test("the jobs tick runs with the scheduler's secret and refuses everyone else", async ({ request }) => {
+    const anon = await request.post("/api/jobs/tick", { maxRedirects: 0 });
+    expect(anon.status()).toBe(401);
+    const wrong = await request.post("/api/jobs/tick", { headers: { authorization: "Bearer not-the-secret" }, maxRedirects: 0 });
+    expect(wrong.status()).toBe(401);
+
+    // Only when the secret is handed to the test run (it is never in the repo).
+    const secret = process.env.E2E_CRON_SECRET;
+    test.skip(!secret, "set E2E_CRON_SECRET to also run a real tick");
+    const ok = await request.post("/api/jobs/tick", { headers: { authorization: `Bearer ${secret}` }, maxRedirects: 0, timeout: 90_000 });
+    expect(ok.status()).toBe(200);
+    expect((await ok.json()).ok).toBe(true);
+  });
+});

@@ -44,6 +44,9 @@ const schema = z.object({
   // via src/instrumentation.ts. Set false only to keep a process from running jobs (e.g. a
   // one-off maintenance instance); with several instances leave it on, pg-boss runs each tick once.
   JOBS_ENABLED: z.stringbool().default(true),
+  // Bearer secret for /api/jobs/tick — how the job runner is driven where JOBS_ENABLED=false
+  // (Vercel: a GitHub Actions schedule + a daily Vercel cron). Unset → that endpoint is off.
+  CRON_SECRET: z.string().min(32).optional(),
 });
 
 export const env = schema.parse(process.env);

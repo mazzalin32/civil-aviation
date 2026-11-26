@@ -305,7 +305,11 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
     // Voice note: Chrome runs with a fake microphone (see playwright.config.ts).
     await composer.getByRole("button", { name: "Record a voice note" }).click();
     await expect(composer.getByRole("button", { name: "Stop recording" })).toBeVisible();
-    await page.waitForTimeout(2500);
+    // Live waves + timer while recording.
+    await expect(composer.getByTestId("recording-meter")).toBeVisible();
+    await expect(composer.getByTestId("recording-meter")).toContainText(/0:0[1-9]/);
+    if (process.env.E2E_SHOTS) await composer.screenshot({ path: test.info().outputPath("recording.png") });
+    await page.waitForTimeout(1500);
     await composer.getByRole("button", { name: "Stop recording" }).click();
     await expect(composer.getByText(/Voice note\.(webm|ogg)/)).toBeVisible();
 
@@ -313,7 +317,7 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
     await composer.getByRole("button", { name: "Send" }).click();
     await expect(seen(page, adminMessage)).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTitle(`Preview ${attachName}`).first()).toBeVisible();
-    await expect(page.getByTitle(/Preview Voice note\./).first()).toBeVisible();
+    await expect(page.getByTestId("voice-note").first()).toBeVisible();
 
     // Video call: the panel gets a LiveKit token and joins the room (fake camera + mic).
     await page.getByRole("button", { name: "Start video call" }).click();
@@ -344,12 +348,15 @@ test.describe.serial("lifecycle: lawyer + matter, across all three roles", () =>
 
     await page.goto(`${casePath}?tab=discussion`);
     await expect(seen(page, adminMessage)).toBeVisible();
-    await page.getByTitle(/Preview Voice note\./).first().click();
-    const audio = page.locator("audio");
-    await expect(audio).toBeVisible();
-    // The recording actually loads and decodes — not just an empty player.
-    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => (a.error ? -1 : a.readyState)), { timeout: 20_000 }).toBeGreaterThan(0);
-    await page.getByRole("button", { name: "Close preview" }).click();
+    // The voice note plays inline: its real waveform is decoded from the recording, and the
+    // position moves while it plays.
+    const note = page.getByTestId("voice-note").first();
+    await note.getByRole("button", { name: "Play voice note" }).click();
+    await expect(note).toHaveAttribute("data-waveform", "real", { timeout: 20_000 });
+    const position = note.getByRole("slider", { name: "Voice note position" });
+    await expect.poll(async () => Number(await position.getAttribute("aria-valuemax")), { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => Number(await position.getAttribute("aria-valuenow")), { timeout: 20_000 }).toBeGreaterThan(0);
+    if (process.env.E2E_SHOTS) await note.locator("xpath=ancestor::li[1]").screenshot({ path: test.info().outputPath("voice-note.png") });
 
     await page.getByTitle(`Preview ${attachName}`).first().click();
     await expect(page.locator(`iframe[title="${attachName}"]`)).toBeVisible();
