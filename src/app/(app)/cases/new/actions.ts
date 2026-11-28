@@ -9,7 +9,7 @@ import { orgId } from "@/lib/org";
 import { writeAudit } from "@/lib/audit";
 import { generateReference } from "@/lib/reference";
 import { notify } from "@/lib/notify";
-import { createMatterSchema, type WizardData } from "@/lib/validation/matter";
+import { createMatterSchema, toUgx, type WizardData } from "@/lib/validation/matter";
 
 export async function loadDraft(): Promise<WizardData | null> {
   const admin = await requireRole("ADMIN");
@@ -80,7 +80,9 @@ export async function createMatter(raw: unknown): Promise<CreateResult> {
   const admin = await requireRole("ADMIN");
   const parsed = createMatterSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields and try again." };
-  const { identification, position, service, parties, court, representation, stage: stageInput } = parsed.data;
+  const { identification, position, service, parties, representation, stage: stageInput } = parsed.data;
+  // "Not before a court yet" means none of the court details apply, even if some were typed first.
+  const court = parsed.data.court.skip ? { skip: true } as typeof parsed.data.court : parsed.data.court;
 
   const matterType = await db.matterType.findUnique({ where: { id: identification.matterTypeId } });
   if (!matterType?.referencePrefix) return { error: "That matter type has no reference prefix configured (Settings → Matter types)." };
@@ -89,13 +91,24 @@ export async function createMatter(raw: unknown): Promise<CreateResult> {
   if (!stage || stage.matterTypeId !== identification.matterTypeId) return { error: "Choose a current stage that belongs to the selected matter type." };
 
   if (!admin.organizationId) return { error: "Your account isn't linked to an organisation." };
-  const lead = await db.user.findUnique({ where: { id: representation.leadUserId }, select: { isActive: true, role: true, organizationId: true } });
-  if (!lead?.isActive || lead.role !== "LAWYER" || lead.organizationId !== admin.organizationId) return { error: "Choose an active lawyer as the responsible legal officer." };
+  const lead = await db.user.findUnique({ where: { id: representation.leadUserId }, select: { isActive: true, deletedAt: true, role: true, organizationId: true } });
+  if (!lead?.isActive || lead.deletedAt || lead.role !== "LAWYER" || lead.organizationId !== admin.organizationId) return { error: "Choose an active lawyer as the responsible legal officer." };
 
-  if (representation.supportUserIds.length > 0) {
-    const supportCount = await db.user.count({ where: { id: { in: representation.supportUserIds }, organizationId: admin.organizationId } });
-    if (supportCount !== representation.supportUserIds.length) return { error: "Choose active lawyers from your organisation to support this case." };
+  const supportIds = [...new Set(representation.supportUserIds.filter((id) => id !== representation.leadUserId))];
+  if (supportIds.length > 0) {
+    const supportCount = await db.user.count({ where: { id: { in: supportIds }, organizationId: admin.organizationId, role: "LAWYER", isActive: true, deletedAt: null } });
+    if (supportCount !== supportIds.length) return { error: "Choose active lawyers from your organisation to support this case." };
   }
+
+  // Lists in Admin Settings can be switched off, and a recipient must be a real colleague.
+  const [category, forum, recipient] = await Promise.all([
+    db.category.findUnique({ where: { id: identification.categoryId }, select: { isActive: true } }),
+    court.skip || !court.forumId ? null : db.forum.findUnique({ where: { id: court.forumId }, select: { isActive: true } }),
+    service.recipientId ? db.user.findUnique({ where: { id: service.recipientId }, select: { organizationId: true, isActive: true } }) : null,
+  ]);
+  if (!category?.isActive) return { error: "Choose an active category." };
+  if (!court.skip && court.forumId && !forum?.isActive) return { error: "Choose an active court or forum." };
+  if (service.recipientId && (!recipient?.isActive || recipient.organizationId !== admin.organizationId)) return { error: "Choose an active colleague as the legal recipient." };
 
   const reportedAt = new Date(`${identification.reportedDate}T${identification.reportedTime || "00:00"}:00+03:00`);
 
@@ -114,6 +127,9 @@ export async function createMatter(raw: unknown): Promise<CreateResult> {
         confidentiality: stageInput.confidentiality,
         currentStageId: stage.id,
         description: identification.description || null,
+        causeOfActionDate: dateOnly(identification.causeOfActionDate),
+        amountClaimed: toUgx(identification.amountClaimed),
+        amountAgainst: toUgx(identification.amountAgainst),
         reportedAt,
         reportedBy: identification.reportedBy || null,
         reportMethod: identification.reportMethod || null,
@@ -143,7 +159,7 @@ export async function createMatter(raw: unknown): Promise<CreateResult> {
     });
 
     await tx.matterAssignment.create({ data: { matterId: created.id, userId: representation.leadUserId, role: AssignmentRole.LEAD, assignedById: admin.id } });
-    for (const userId of representation.supportUserIds.filter((id) => id !== representation.leadUserId)) {
+    for (const userId of supportIds) {
       await tx.matterAssignment.create({ data: { matterId: created.id, userId, role: AssignmentRole.SUPPORT, assignedById: admin.id } });
     }
 
@@ -217,7 +233,7 @@ export async function createMatter(raw: unknown): Promise<CreateResult> {
 
   revalidatePath("/cases");
 
-  const assignedIds = [representation.leadUserId, ...representation.supportUserIds.filter((id) => id !== representation.leadUserId)];
+  const assignedIds = [representation.leadUserId, ...supportIds];
   for (const userId of assignedIds) {
     const role = userId === representation.leadUserId ? "Lead Counsel" : "Support";
     await notify({

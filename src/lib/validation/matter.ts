@@ -29,7 +29,17 @@ export const REPRESENTATION_STATUSES = ["In-house counsel", "External counsel", 
 // A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
 // treat that as empty too, or the whole form fails with a bare "Invalid input".
 const optionalText = (max: number) => z.preprocess((v) => v ?? undefined, z.string().trim().max(max).optional().or(z.literal("")));
-const optionalDate = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date").optional().or(z.literal(""));
+const optionalDate = z.preprocess((v) => v ?? undefined, z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date").optional().or(z.literal("")));
+/** A link someone will click — only http(s), never `javascript:` or the like. */
+export const optionalUrl = (max: number) =>
+  z.preprocess((v) => v ?? undefined, z.string().trim().max(max).regex(/^https?:\/\/\S+$/i, "Enter a link starting with https://").optional().or(z.literal("")));
+/** Whole Uganda shillings as typed ("12,500,000"); commas/spaces allowed, up to 15 digits. */
+export const optionalMoney = z.preprocess(
+  (v) => (typeof v === "string" ? v.replace(/[,\s]/g, "") : (v ?? undefined)),
+  z.string().regex(/^\d{1,15}$/, "Enter a whole number of shillings, e.g. 12,500,000").optional().or(z.literal("")),
+);
+/** "12,500,000" (or "") → BigInt UGX for the database, or null. */
+export const toUgx = (v?: string) => (v ? BigInt(v.replace(/[,\s]/g, "")) : null);
 
 /** Step 1 — Matter identification. The reference itself is generated on submit, never typed. */
 export const identificationSchema = z.object({
@@ -41,6 +51,9 @@ export const identificationSchema = z.object({
   reportedBy: optionalText(80),
   reportMethod: optionalText(80),
   description: optionalText(2000),
+  causeOfActionDate: optionalDate,
+  amountClaimed: optionalMoney,
+  amountAgainst: optionalMoney,
 });
 export type Identification = z.infer<typeof identificationSchema>;
 
@@ -87,7 +100,7 @@ export const courtSchema = z.object({
   jurisdiction: optionalText(60),
   judge: optionalText(120),
   eccmisNo: optionalText(80),
-  eccmisUrl: optionalText(300),
+  eccmisUrl: optionalUrl(300),
 });
 export type Court = z.infer<typeof courtSchema>;
 
@@ -110,6 +123,43 @@ export const stageSchema = z.object({
   internalNotes: optionalText(2000),
 });
 export type Stage = z.infer<typeof stageSchema>;
+
+/**
+ * "Edit case details" on the case page — everything intake captured about the matter itself
+ * (not its team, parties, stage or deadlines, which have their own actions). The reference and
+ * matter type are fixed once created: the type picks the lifecycle the stage history belongs to.
+ */
+export const updateMatterDetailsSchema = z.object({
+  matterId: z.string().min(1),
+  title: z.string().trim().min(3, "Enter the matter title").max(200),
+  categoryId: z.string().min(1, "Choose a category"),
+  ucaaRole: z.enum(UCAA_ROLES, { error: "Choose CAA's position" }),
+  priority: z.enum(PRIORITIES),
+  confidentiality: z.enum(CONFIDENTIALITIES),
+  description: optionalText(2000),
+  reportedBy: optionalText(80),
+  reportMethod: optionalText(80),
+  causeOfActionDate: optionalDate,
+  amountClaimed: optionalMoney,
+  amountAgainst: optionalMoney,
+  serviceDirection: z.enum(SERVICE_DIRECTIONS),
+  processNature: optionalText(60),
+  processIssuedAt: optionalDate,
+  processReceivedAt: optionalDate,
+  receivedBy: optionalText(120),
+  forumId: optionalText(40),
+  courtStation: optionalText(120),
+  courtCaseNo: optionalText(80),
+  filedAt: optionalDate,
+  jurisdiction: optionalText(60),
+  judge: optionalText(120),
+  eccmisNo: optionalText(80),
+  eccmisUrl: optionalUrl(300),
+  representationStatus: optionalText(60),
+  externalCounselName: optionalText(160),
+  externalCounselContact: optionalText(160),
+});
+export type UpdateMatterDetails = z.infer<typeof updateMatterDetailsSchema>;
 
 export const createMatterSchema = z.object({
   identification: identificationSchema,

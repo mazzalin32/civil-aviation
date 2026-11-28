@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowDown, ArrowUp, Plus } from "lucide-react";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/authz";
+import { requireRole, visibleMattersWhere } from "@/lib/authz";
 import { orgId } from "@/lib/org";
 import { Card } from "@/components/ui/card";
 import { buttonVariants } from "@/components/ui/button";
@@ -33,7 +33,7 @@ export default async function CasesPage({ searchParams }: { searchParams: Promis
   // Everyone in the org sees every matter (prototype) — only case creation stays Admin-only.
   const created = typeof sp.created === "string" ? sp.created : undefined;
 
-  const where = buildCaseWhere(filters, user.organizationId);
+  const where = buildCaseWhere(filters, visibleMattersWhere(user));
 
   const [matters, categories, matterTypes, forums, lawyers, stageRows] = await Promise.all([
     db.matter.findMany({

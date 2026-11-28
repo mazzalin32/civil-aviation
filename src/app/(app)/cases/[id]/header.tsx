@@ -74,7 +74,7 @@ export function CaseHeader({ data }: { data: CaseHeaderData }) {
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2.5">
         <div className="flex -space-x-2" title={data.team.map((t) => `${t.name} (${t.role === "LEAD" ? "lead" : "support"})`).join(", ")}>
           {lead && <Avatar name={lead.name} seed={lead.id} className="ring-2 ring-surface" />}
           {support.map((s) => (
@@ -109,7 +109,9 @@ export function CaseHeader({ data }: { data: CaseHeaderData }) {
 
       <AddEventDialog matterId={data.id} eventTypes={data.eventTypes} open={dialog === "event"} onClose={() => setDialog(null)} />
       <MoveStageDialog matterId={data.id} stages={data.stages} currentStageId={data.currentStageId} open={dialog === "moveStage"} onClose={() => setDialog(null)} />
-      <ReassignDialog matterId={data.id} lawyers={data.lawyers} currentLeadId={lead?.id} currentSupportIds={support.map((s) => s.id)} open={dialog === "reassign"} onClose={() => setDialog(null)} />
+      {/* Keyed on the team: the dialog holds its picks in state, so without this it would reopen
+          showing the team as it was when the page first loaded — and saving would undo a change. */}
+      <ReassignDialog key={`${lead?.id}:${support.map((s) => s.id).join(",")}`} matterId={data.id} lawyers={data.lawyers} currentLeadId={lead?.id} currentSupportIds={support.map((s) => s.id)} open={dialog === "reassign"} onClose={() => setDialog(null)} />
       <ScheduleEntryDialog matterId={data.id} kind="DEADLINE" forums={data.forums} team={data.team} open={dialog === "deadline"} onClose={() => setDialog(null)} />
     </section>
   );

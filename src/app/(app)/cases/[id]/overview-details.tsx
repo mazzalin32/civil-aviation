@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, CalendarClock, CheckCircle2, FileInput, Gavel, Landmark, PauseCircle, Scale, Users } from "lucide-react";
+import { AlertTriangle, CalendarClock, CheckCircle2, ExternalLink, FileInput, Gavel, Landmark, PauseCircle, Scale, Users } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatDate } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -27,6 +27,8 @@ export type Intake = {
   jurisdiction: string | null;
   judge: string | null;
   eccmisNo: string | null;
+  eccmisUrl: string | null;
+  causeOfActionDate: string | null;
   representationStatus: string | null;
   leadName: string | null;
   supportNames: string[];
@@ -124,10 +126,10 @@ export function IntakeDetails({ intake, now }: { intake: Intake; now: number }) 
       ? `${day(deadline.dueAt)}${deadline.status === "OPEN" ? (deadlineDays < 0 ? ` · overdue by ${-deadlineDays}d` : deadlineDays === 0 ? " · due today" : ` · in ${deadlineDays}d`) : " · done"}`
       : null;
 
-  const hasOrigin = i.description || i.reportedAt || i.reportedBy || i.reportMethod;
+  const hasOrigin = i.description || i.reportedAt || i.reportedBy || i.reportMethod || i.causeOfActionDate;
   const hasParties = i.otherParty || i.otherParties.length > 0;
   const hasService = i.serviceDirection || i.processNature || i.issuedAt || i.receivedAt || deadline || i.receivedBy || i.recipientName;
-  const hasCourt = i.forumName || i.courtStation || i.courtCaseNo || i.filedAt || i.jurisdiction || i.judge || i.eccmisNo;
+  const hasCourt = i.forumName || i.courtStation || i.courtCaseNo || i.filedAt || i.jurisdiction || i.judge || i.eccmisNo || i.eccmisUrl;
   const hasRep = i.representationStatus || i.leadName || i.supportNames.length > 0 || i.externalCounselName || i.externalCounselContact;
 
   return (
@@ -137,6 +139,7 @@ export function IntakeDetails({ intake, now }: { intake: Intake; now: number }) 
         <Row label="Reported">{i.reportedAt ? formatDate(new Date(i.reportedAt), { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : null}</Row>
         <Row label="Reported by">{i.reportedBy}</Row>
         <Row label="Method">{i.reportMethod}</Row>
+        <Row label="Cause of action">{dateOnly(i.causeOfActionDate)}</Row>
       </Group>
 
       <Group icon={Users} title={`Parties · CAA is ${i.positionLabel}`} empty={!hasParties}>
@@ -174,7 +177,18 @@ export function IntakeDetails({ intake, now }: { intake: Intake; now: number }) 
         <Row label="Filed">{dateOnly(i.filedAt)}</Row>
         <Row label="Jurisdiction">{i.jurisdiction}</Row>
         <Row label="Judicial officer">{i.judge}</Row>
-        <Row label="ECCMIS">{i.eccmisNo}</Row>
+        <Row label="ECCMIS">
+          {i.eccmisNo || i.eccmisUrl ? (
+            <>
+              {i.eccmisNo}
+              {i.eccmisUrl && (
+                <a href={i.eccmisUrl} target="_blank" rel="noopener noreferrer" className={cn("inline-flex items-center gap-1 font-medium text-primary hover:underline", i.eccmisNo && "ml-2")}>
+                  <ExternalLink className="size-3" /> Open in ECCMIS
+                </a>
+              )}
+            </>
+          ) : null}
+        </Row>
       </Group>
 
       <Group icon={Scale} title="Legal representation" empty={!hasRep}>

@@ -89,6 +89,13 @@ export async function pickOption(page: Page, trigger: Locator, optionText?: stri
   await (optionText ? options.filter({ hasText: optionText }).first() : options.first()).click();
 }
 
+/** The visible text of a <Select>'s current choice — native select or searchable combobox. */
+export async function selectedText(trigger: Locator) {
+  return trigger.evaluate((el) =>
+    el.tagName === "SELECT" ? ((el as HTMLSelectElement).selectedOptions[0]?.text ?? "") : (el.textContent ?? "").trim(),
+  );
+}
+
 /** The control for a form field by its `name` — a native <select>, or the button of the custom
  *  combobox (which keeps the value in a hidden input of that name). Pass it to pickOption. */
 export function fieldByName(scope: Page | Locator, name: string) {
@@ -126,13 +133,17 @@ export async function cleanupE2E(page: Page, admin: { email: string; password: s
     await page.waitForURL(/\/cases$/, { timeout: 60_000 });
   }
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 40; i++) {
     await page.goto("/users");
     await page.waitForLoadState("networkidle");
-    const row = page.locator("tbody tr", { hasText: "E2E Lawyer" }).first();
-    if (!(await row.isVisible())) break;
+    const first = page.locator("tbody tr", { hasText: "E2E Lawyer" }).first();
+    if (!(await first.isVisible())) break;
+    // Pin this exact row by its email — "first E2E row" would just move on to the next one.
+    const email = (await first.textContent())?.match(/e2e-[\w.-]+@example\.com/)?.[0];
+    if (!email) break;
+    const row = page.locator("tbody tr", { hasText: email });
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Delete user" }).click();
-    await expect(row).toBeHidden({ timeout: 30_000 });
+    await expect(row).toHaveCount(0, { timeout: 30_000 });
   }
 }

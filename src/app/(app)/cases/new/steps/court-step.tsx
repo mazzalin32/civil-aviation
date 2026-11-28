@@ -2,16 +2,18 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { JURISDICTIONS, type Court } from "@/lib/validation/matter";
-import { FieldGrid, Options, StepHeader } from "./shared";
+import { FieldGrid, Options, StepHeader, type StepErrors } from "./shared";
 
 export function CourtStep({
   value,
   onChange,
   forums,
+  errors,
 }: {
   value: Partial<Court>;
   onChange: (patch: Partial<Court>) => void;
   forums: { id: string; name: string; division: string | null }[];
+  errors: StepErrors;
 }) {
   const skip = value.skip ?? false;
   return (
@@ -54,8 +56,8 @@ export function CourtStep({
           <Field label="ECCMIS number" htmlFor="c-eccmis" hint="Judiciary e-filing reference — stored, not integrated.">
             <Input id="c-eccmis" value={value.eccmisNo ?? ""} onChange={(e) => onChange({ eccmisNo: e.target.value })} placeholder="If filed electronically" disabled={skip} />
           </Field>
-          <Field label="ECCMIS link" htmlFor="c-eccmis-url">
-            <Input id="c-eccmis-url" value={value.eccmisUrl ?? ""} onChange={(e) => onChange({ eccmisUrl: e.target.value })} placeholder="https://" disabled={skip} />
+          <Field label="ECCMIS link" htmlFor="c-eccmis-url" error={errors.eccmisUrl}>
+            <Input id="c-eccmis-url" type="url" value={value.eccmisUrl ?? ""} onChange={(e) => onChange({ eccmisUrl: e.target.value })} placeholder="https://" disabled={skip} />
           </Field>
         </FieldGrid>
       </div>

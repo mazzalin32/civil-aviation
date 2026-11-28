@@ -41,8 +41,10 @@ export function SlideOver({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          "absolute inset-y-0 right-0 flex w-full max-w-[640px] flex-col bg-surface shadow-pop transition-transform duration-200",
-          open ? "translate-x-0" : "translate-x-full",
+          // Closed panels go `invisible` (after the slide-out): otherwise their shadow bleeds in at
+          // the screen's right edge on phones, and their fields stay reachable with Tab.
+          "absolute inset-y-0 right-0 flex w-full max-w-[640px] flex-col bg-surface shadow-pop transition-[transform,visibility] duration-200 motion-reduce:transition-none",
+          open ? "visible translate-x-0" : "invisible translate-x-full",
         )}
       >
         <div className="flex items-center justify-between bg-primary px-6 py-4 text-on-primary">

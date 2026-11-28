@@ -1,5 +1,5 @@
 import { kampalaDate } from "@/lib/time";
-import { requireRole } from "@/lib/authz";
+import { requireRole, visibleMattersWhere } from "@/lib/authz";
 import { db } from "@/lib/db";
 import { CalendarKind } from "@/generated/prisma/client";
 import { orgId } from "@/lib/org";
@@ -29,13 +29,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   // Matter-linked entries/tasks never cross organisation boundaries; personal entries have no
   // matter and are inherently scoped to their owner.
   const notDeleted = { NOT: { matter: { deletedAt: { not: null } } } };
-  const sameOrg = { OR: [{ matterId: null }, { matter: { organizationId: orgId(me.organizationId) } }] };
+  // Matter-linked items follow the same visibility as the case itself (org + Highly Confidential rule).
+  const visible = visibleMattersWhere(me);
+  const sameOrg = { OR: [{ matterId: null }, { matter: visible }] };
   const entryWhere = isAdmin
     ? lawyerFilter
       ? { AND: [notDeleted, sameOrg], OR: [{ assigneeId: lawyerFilter }, { userId: lawyerFilter }] }
       : { ...notDeleted, ...sameOrg }
     : { AND: [notDeleted, sameOrg], OR: [{ matterId: { not: null }, kind: { not: CalendarKind.PERSONAL } }, { userId: me.id }] }; // the whole department's case calendar + your own personal entries (even those tagged to a case)
-  const taskWhere = isAdmin && lawyerFilter ? { ...notDeleted, assigneeId: lawyerFilter, matter: { organizationId: orgId(me.organizationId) } } : { ...notDeleted, matter: { organizationId: orgId(me.organizationId) } };
+  const taskWhere = isAdmin && lawyerFilter ? { ...notDeleted, assigneeId: lawyerFilter, matter: visible } : { ...notDeleted, matter: visible };
 
   // A Server Component render is already tied to one request — "now" is legitimately
   // request-time here, not a hook needing to be stable across client re-renders.
@@ -49,7 +51,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     }),
     db.task.findMany({ where: taskWhere, include: { matter: { select: { id: true, reference: true, title: true } }, assignee: { select: { id: true, name: true } } } }),
     isAdmin ? db.user.findMany({ where: { role: "LAWYER", isActive: true, organizationId: orgId(me.organizationId) }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
-    db.matter.findMany({ where: { deletedAt: null, organizationId: orgId(me.organizationId) }, select: { id: true, reference: true, title: true }, orderBy: { reference: "asc" } }),
+    db.matter.findMany({ where: visible, select: { id: true, reference: true, title: true }, orderBy: { reference: "asc" } }),
     isAdmin
       ? db.user.findMany({ where: { role: { in: ["ADMIN", "LAWYER"] }, isActive: true, organizationId: orgId(me.organizationId) }, select: { id: true, name: true }, orderBy: { name: "asc" } })
       : Promise.resolve([]),

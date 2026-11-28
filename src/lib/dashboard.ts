@@ -2,7 +2,7 @@ import { overdueCutoff } from "@/lib/time";
 import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
-import { orgId } from "./org";
+import { visibleMattersWhere } from "./authz";
 import type { CurrentUser } from "./session";
 
 const ACTIVE_STATUSES = ["OPEN", "ON_HOLD", "CLOSURE_REQUESTED"] as const;
@@ -42,14 +42,10 @@ export type DashboardData = {
   overdueDeadlineCount: number;
 };
 
-/** Everyone sees their own organisation's whole portfolio on the dashboard (never another
- *  organisation's); what a lawyer may DO is gated per action. */
-function matterScope(organizationId: string | null): Prisma.MatterWhereInput {
-  return { deletedAt: null, organizationId: orgId(organizationId) };
-}
-
 export async function loadDashboard(user: CurrentUser, now: Date): Promise<Omit<DashboardData, "greeting" | "dateLabel">> {
-  const scope = matterScope(user.organizationId);
+  // Everyone sees their own organisation's portfolio (never another's), minus Highly Confidential
+  // cases they aren't on; what a lawyer may DO is gated per action.
+  const scope = visibleMattersWhere(user);
   const activeWhere: Prisma.MatterWhereInput = { ...scope, status: { in: [...ACTIVE_STATUSES] } };
   const in30 = new Date(now.getTime() + 30 * 86_400_000);
   const cutoff = overdueCutoff(now); // due dates are days: overdue once that Kampala day has ended

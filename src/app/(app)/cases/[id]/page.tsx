@@ -22,6 +22,9 @@ import { UCAA_POSITIONS } from "@/lib/validation/matter";
 
 export const metadata = { title: "Case" };
 
+/** A date-only column as the YYYY-MM-DD a date input expects ("" when unset). */
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
+
 export default async function CasePage({
   params,
   searchParams,
@@ -113,6 +116,12 @@ export default async function CasePage({
   const canEdit = isAdmin || myAssignment === "LEAD" || myAssignment === "SUPPORT";
   const canAssign = isAdmin || myAssignment === "LEAD";
   const canChat = isAdmin || myAssignment !== null;
+  // For "Edit details": active options, plus the case's own current one even if it's since been
+  // switched off — otherwise the form would silently drop it on save.
+  const categories = canEdit
+    ? await db.category.findMany({ where: { OR: [{ isActive: true }, { id: matter.categoryId }] }, orderBy: { order: "asc" }, select: { id: true, name: true } })
+    : [];
+  const editForums = matter.forum && !forums.some((f) => f.id === matter.forumId) ? [...forums, matter.forum] : forums;
   // Who can be @mentioned: exactly the people who can open this chat.
   const mentionable = tab === "discussion" && canChat ? await getMentionableUsers(id, me.organizationId) : [];
   const lastReadAt = tab === "discussion" && canChat ? (await getLastReadAt(me, id)).toISOString() : new Date(0).toISOString();
@@ -127,10 +136,13 @@ export default async function CasePage({
     ]);
     const noteIds = noteRows.map((n) => n.id);
     const documentIds = documentRows.map((d) => d.id);
+    // Personal calendar entries belong to their owner, not to the case's history.
+    const entryIds = calendarEntries.filter((e) => e.kind !== "PERSONAL").map((e) => e.id);
+    const taskIds = tasksRaw.map((t) => t.id);
     activity = await db.auditLog.findMany({
       where: {
-        entity: { in: ["Matter", "Event", "Note", "Party", "SummaryVersion", "Document"] },
-        entityId: { in: [id, ...eventIds, ...partyIds, ...noteIds, ...summaryVersionIds.map((s) => s.id), ...documentIds] },
+        entity: { in: ["Matter", "Event", "Note", "Party", "SummaryVersion", "Document", "CalendarEntry", "Task"] },
+        entityId: { in: [id, ...eventIds, ...partyIds, ...noteIds, ...summaryVersionIds.map((s) => s.id), ...documentIds, ...entryIds, ...taskIds] },
       },
       include: { user: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
@@ -252,6 +264,8 @@ export default async function CasePage({
               jurisdiction: matter.jurisdiction,
               judge: matter.judge,
               eccmisNo: matter.eccmisNo,
+              eccmisUrl: matter.eccmisUrl,
+              causeOfActionDate: matter.causeOfActionDate?.toISOString() ?? null,
               representationStatus: matter.representationStatus,
               leadName: team.find((t) => t.role === "LEAD")?.name ?? null,
               supportNames: team.filter((t) => t.role === "SUPPORT").map((t) => t.name),
@@ -267,6 +281,7 @@ export default async function CasePage({
           } : null}
           facts={{
             amountClaimed: matter.amountClaimed !== null ? matter.amountClaimed.toString() : null,
+            amountAgainst: matter.amountAgainst !== null ? matter.amountAgainst.toString() : null,
             ucaaRole: matter.ucaaRole,
             judge: matter.judge,
             opposingCounsel: matter.parties.find((p) => p.kind === "OPPOSING")?.counselFirm ?? matter.parties.find((p) => p.kind === "OPPOSING")?.counselName ?? null,
@@ -295,6 +310,38 @@ export default async function CasePage({
             .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
             .slice(0, 4)
             .map((e) => ({ id: e.id, title: e.title, dueAt: e.startsAt.toISOString(), isCritical: e.isCritical }))}
+          isAdmin={isAdmin}
+          categories={categories.map((c) => ({ id: c.id, name: c.name }))}
+          forums={editForums.map((f) => ({ id: f.id, name: f.name }))}
+          details={{
+            title: matter.title,
+            categoryId: matter.categoryId,
+            ucaaRole: matter.ucaaRole,
+            priority: matter.priority,
+            confidentiality: matter.confidentiality,
+            description: matter.description ?? "",
+            reportedBy: matter.reportedBy ?? "",
+            reportMethod: matter.reportMethod ?? "",
+            causeOfActionDate: day(matter.causeOfActionDate),
+            amountClaimed: matter.amountClaimed?.toString() ?? "",
+            amountAgainst: matter.amountAgainst?.toString() ?? "",
+            serviceDirection: matter.serviceDirection ?? "NOT_YET_SERVED",
+            processNature: matter.processNature ?? "",
+            processIssuedAt: day(matter.processIssuedAt),
+            processReceivedAt: day(matter.processReceivedAt),
+            receivedBy: matter.receivedBy ?? "",
+            forumId: matter.forumId ?? "",
+            courtStation: matter.courtStation ?? "",
+            courtCaseNo: matter.courtCaseNo ?? "",
+            filedAt: day(matter.filedAt),
+            jurisdiction: matter.jurisdiction ?? "",
+            judge: matter.judge ?? "",
+            eccmisNo: matter.eccmisNo ?? "",
+            eccmisUrl: matter.eccmisUrl ?? "",
+            representationStatus: matter.representationStatus ?? "",
+            externalCounselName: matter.externalCounselName ?? "",
+            externalCounselContact: matter.externalCounselContact ?? "",
+          }}
         />
       </div>
 

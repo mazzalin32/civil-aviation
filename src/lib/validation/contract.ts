@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { optionalUrl } from "./matter";
 
 // A field the form didn't render (e.g. Admin-only) arrives from FormData as null, not undefined —
 // treat that as empty too, or the whole form fails with a bare "Invalid input".
@@ -38,7 +39,7 @@ export const updateContractSchema = z.object({
   commencementDate: optionalDate,
   expiryDate: optionalDate,
   outstandingAction: optionalText(500),
-  sourceUrl: z.string().trim().url("Enter a valid URL").max(500).optional().or(z.literal("")),
+  sourceUrl: optionalUrl(500), // http(s) only — never a clickable `javascript:` link
 });
 
 export const moveContractStageSchema = z.object({

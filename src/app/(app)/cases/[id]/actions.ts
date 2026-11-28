@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { AssignmentRole } from "@/generated/prisma/client";
+import { AssignmentRole, type Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { requireMatterEdit, requireRole } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
@@ -17,6 +17,7 @@ import {
   holdSchema,
   updateSourceUrlSchema,
 } from "@/lib/validation/case-detail";
+import { toUgx, updateMatterDetailsSchema } from "@/lib/validation/matter";
 
 type ActionResult = { error?: string } | void;
 
@@ -132,6 +133,84 @@ export async function updateSourceUrl(raw: unknown): Promise<ActionResult> {
   reload(matterId);
 }
 
+const dateOnly = (v?: string) => (v ? new Date(`${v}T00:00:00.000Z`) : null);
+const isoDay = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+/**
+ * "Edit case details" — corrects or completes what intake captured. Admin or the case's
+ * Lead/Support may edit; changing confidentiality stays with the Admin, since lowering it would
+ * expose a Highly Confidential case to the whole department. Audited with exactly the fields
+ * that changed, before and after.
+ */
+export async function updateMatterDetails(raw: unknown): Promise<ActionResult> {
+  const parsed = updateMatterDetailsSchema.safeParse(raw);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
+  const d = parsed.data;
+  const user = await requireMatterEdit(d.matterId);
+
+  const matter = await db.matter.findUniqueOrThrow({ where: { id: d.matterId } });
+  if (d.confidentiality !== matter.confidentiality && user.role !== "ADMIN") return { error: "Only an Admin can change a case's confidentiality." };
+
+  const [category, forum] = await Promise.all([
+    db.category.findUnique({ where: { id: d.categoryId }, select: { isActive: true } }),
+    d.forumId ? db.forum.findUnique({ where: { id: d.forumId }, select: { isActive: true } }) : null,
+  ]);
+  // An inactive option the case already had may stay; a newly chosen one must be active.
+  if (d.categoryId !== matter.categoryId && !category?.isActive) return { error: "Choose an active category." };
+  if (d.forumId && d.forumId !== matter.forumId && !forum?.isActive) return { error: "Choose an active court or forum." };
+
+  const next = {
+    title: d.title,
+    categoryId: d.categoryId,
+    ucaaRole: d.ucaaRole,
+    priority: d.priority,
+    confidentiality: d.confidentiality,
+    description: d.description || null,
+    reportedBy: d.reportedBy || null,
+    reportMethod: d.reportMethod || null,
+    causeOfActionDate: dateOnly(d.causeOfActionDate),
+    amountClaimed: toUgx(d.amountClaimed),
+    amountAgainst: toUgx(d.amountAgainst),
+    serviceDirection: d.serviceDirection,
+    processNature: d.processNature || null,
+    processIssuedAt: dateOnly(d.processIssuedAt),
+    processReceivedAt: dateOnly(d.processReceivedAt),
+    receivedBy: d.receivedBy || null,
+    forumId: d.forumId || null,
+    courtStation: d.courtStation || null,
+    courtCaseNo: d.courtCaseNo || null,
+    filedAt: dateOnly(d.filedAt),
+    jurisdiction: d.jurisdiction || null,
+    judge: d.judge || null,
+    eccmisNo: d.eccmisNo || null,
+    eccmisUrl: d.eccmisUrl || null,
+    representationStatus: d.representationStatus || null,
+    externalCounselName: d.externalCounselName || null,
+    externalCounselContact: d.externalCounselContact || null,
+  };
+
+  // JSON-safe comparable form (dates as days, BigInt as strings) for the diff and the audit row.
+  const show = (v: unknown): Prisma.InputJsonValue | null => (v instanceof Date ? isoDay(v) : typeof v === "bigint" ? v.toString() : ((v ?? null) as string | null));
+  const before: Record<string, Prisma.InputJsonValue | null> = {};
+  const after: Record<string, Prisma.InputJsonValue | null> = {};
+  for (const key of Object.keys(next) as (keyof typeof next)[]) {
+    const was = show(matter[key]);
+    const now = show(next[key]);
+    if (was !== now) {
+      before[key] = was;
+      after[key] = now;
+    }
+  }
+  if (Object.keys(after).length === 0) return;
+
+  await db.$transaction(async (tx) => {
+    await tx.matter.update({ where: { id: d.matterId }, data: { ...next, lastActivityAt: new Date() } });
+    await writeAudit({ userId: user.id, action: "matter.details.update", entity: "Matter", entityId: d.matterId, before, after }, tx);
+  });
+
+  reload(d.matterId);
+}
+
 export async function addNote(raw: unknown): Promise<ActionResult> {
   const parsed = noteSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
@@ -213,11 +292,14 @@ export async function reassign(raw: unknown): Promise<ActionResult> {
   const parsed = reassignSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
   const { matterId, leadUserId, supportUserIds, reason } = parsed.data;
+  // Reassigning the team is an Admin action (spec §5.7 A: "Reassign (Admin)") — a supporting
+  // lawyer must not be able to remove the lead, or add themselves as one.
   const user = await requireMatterEdit(matterId);
+  if (user.role !== "ADMIN") return { error: "Only an Admin can change who is on this case." };
 
-  const allIds = [leadUserId, ...supportUserIds];
-  const validCount = await db.user.count({ where: { id: { in: allIds }, organizationId: user.organizationId } });
-  if (validCount !== new Set(allIds).size) return { error: "Choose lawyers from your organisation." };
+  const allIds = [...new Set([leadUserId, ...supportUserIds])];
+  const validCount = await db.user.count({ where: { id: { in: allIds }, organizationId: user.organizationId, role: "LAWYER", isActive: true, deletedAt: null } });
+  if (validCount !== allIds.length) return { error: "Choose active lawyers from your organisation." };
 
   const current = await db.matterAssignment.findMany({ where: { matterId, removedAt: null } });
   const currentLead = current.find((a) => a.role === "LEAD");

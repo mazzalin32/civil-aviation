@@ -1,7 +1,6 @@
 import { FolderOpen } from "lucide-react";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/authz";
-import { orgId } from "@/lib/org";
+import { requireRole, visibleMattersWhere } from "@/lib/authz";
 import { PageHeader } from "@/components/app/page-header";
 import { EmptyState } from "@/components/app/empty-state";
 import { DocumentsToolbar } from "./documents-toolbar";
@@ -22,7 +21,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
     db.document.findMany({
       where: {
         deletedAt: null,
-        matter: { deletedAt: null, organizationId: orgId(user.organizationId) },
+        matter: visibleMattersWhere(user),
         ...(query
           ? {
               OR: [
@@ -42,7 +41,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
       orderBy: sort === "az" ? { name: "asc" } : { createdAt: "desc" },
       take: 200,
     }),
-    db.matter.findMany({ where: { deletedAt: null, status: { in: ["OPEN", "ON_HOLD"] }, organizationId: orgId(user.organizationId) }, select: { id: true, reference: true, title: true }, orderBy: { reference: "asc" } }),
+    db.matter.findMany({ where: { AND: [visibleMattersWhere(user), { status: { in: ["OPEN", "ON_HOLD"] } }] }, select: { id: true, reference: true, title: true }, orderBy: { reference: "asc" } }),
     db.documentFolder.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: { order: "asc" } }),
   ]);
 

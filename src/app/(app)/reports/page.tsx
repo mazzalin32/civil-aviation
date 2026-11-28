@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/authz";
+import { requireRole, visibleMattersWhere } from "@/lib/authz";
 import { orgId } from "@/lib/org";
 import { PageHeader } from "@/components/app/page-header";
 import { Card } from "@/components/ui/card";
@@ -24,7 +24,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const filters = parseCaseFilters(sp);
   const tab = (typeof sp.tab === "string" ? sp.tab : "register") as ReportTab;
-  const where = buildCaseWhere(filters, user.organizationId);
+  const where = buildCaseWhere(filters, visibleMattersWhere(user));
   const inactiveDays = Number(sp.inactiveDays) > 0 ? Number(sp.inactiveDays) : 30;
 
   const [matters, categories, matterTypes, forums, lawyers, stageRows] = await Promise.all([

@@ -16,7 +16,8 @@ export function TopBar({ user, unreadNotifications }: { user: CurrentUser; unrea
       <MobileNav role={user.role} />
       <div className="min-w-0 truncate text-[13px] text-text-muted">{title}</div>
       <div className="ml-auto flex items-center gap-3">
-        <SearchTrigger />
+        {/* Search covers an organisation's own cases, contracts and documents — Superadmin has none. */}
+        {user.role !== "SUPERADMIN" && <SearchTrigger />}
         {/* "New case" lives on the Cases page itself and the sidebar's quick-add — having it
             here too, on every page, was one add entry point too many. */}
         <NotificationBell initialUnreadCount={unreadNotifications} />

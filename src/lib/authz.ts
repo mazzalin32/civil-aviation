@@ -1,7 +1,9 @@
 import "server-only";
 import { notFound, redirect } from "next/navigation";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { env } from "./env";
+import { orgId } from "./org";
 import { getCurrentUser, type CurrentUser, type Role } from "./session";
 
 /**
@@ -28,12 +30,28 @@ export async function requireRole(...roles: Role[]) {
   return user;
 }
 
-/** Everyone in their own organisation reads every matter in it (prototype: "the whole org
- *  sees the same data") — but never another organisation's. Kept as a function, not a
- *  constant, since a later phase may reintroduce confidentiality tiers that narrow this. */
-export async function canAccessMatter(_userId: string, _role: Role, matterId: string, organizationId: string | null) {
-  const matter = await db.matter.findUnique({ where: { id: matterId }, select: { organizationId: true } });
-  return Boolean(matter && matter.organizationId === organizationId);
+type Viewer = Pick<CurrentUser, "id" | "role" | "organizationId">;
+
+/**
+ * The matters a user may see at all — the one rule every list, search, count and page uses.
+ * Everyone reads every matter in their own organisation (never another's), except a **Highly
+ * Confidential** one, which only the Admin and the lawyers assigned to it can see (spec §9:
+ * "hidden from search for non-assigned users"). Combine with other conditions via AND, never by
+ * spreading an `OR` over it.
+ */
+export function visibleMattersWhere(user: Viewer): Prisma.MatterWhereInput {
+  const base: Prisma.MatterWhereInput = { deletedAt: null, organizationId: orgId(user.organizationId) };
+  if (user.role === "ADMIN") return base;
+  return {
+    ...base,
+    AND: [{ OR: [{ confidentiality: { not: "HIGHLY_CONFIDENTIAL" } }, { assignments: { some: { userId: user.id, removedAt: null } } }] }],
+  };
+}
+
+/** Whether this user may open this matter (same rule as visibleMattersWhere). */
+export async function canAccessMatter(user: Viewer, matterId: string) {
+  const count = await db.matter.count({ where: { AND: [{ id: matterId }, visibleMattersWhere(user)] } });
+  return count > 0;
 }
 
 /**
@@ -84,12 +102,12 @@ export function canUploadDocument(_userId: string, _role: Role, _matterId: strin
   return true;
 }
 
-/** A matter from another organisation must 404, not just redirect — it shouldn't even be
- *  confirmed to exist. Superadmin (organizationId null) never has a matching organisation,
- *  so this also correctly keeps Superadmin out of every organisation's matters. */
+/** A matter from another organisation — or a Highly Confidential one this user isn't on — must
+ *  404, not just redirect: it shouldn't even be confirmed to exist. Superadmin (organizationId
+ *  null) never has a matching organisation, so this also keeps Superadmin out of every
+ *  organisation's matters. */
 async function assertMatterInOwnOrg(user: CurrentUser, matterId: string) {
-  const matter = await db.matter.findUnique({ where: { id: matterId }, select: { organizationId: true } });
-  if (!matter || matter.organizationId !== user.organizationId) notFound();
+  if (!(await canAccessMatter(user, matterId))) notFound();
 }
 
 /** The matter-page equivalent of requireRole() — view access is org-wide *within* the

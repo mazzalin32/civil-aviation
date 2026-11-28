@@ -1,5 +1,53 @@
 # Changelog
 
+## Core case audit: every intake field checked from form to database to screen; 15 problems fixed (2026-11-28)
+
+A field-by-field audit of case creation, storage, display, editing, assignment and access, ahead of handoff. A new Playwright spec, `e2e/case-audit.spec.ts` (9 tests), now proves all of it on every run (see the last bullet). Fixed:
+
+- **Highly Confidential cases were visible to every lawyer** (spec §9 says they are hidden from anyone not assigned). There is now one rule, `visibleMattersWhere()` / `canAccessMatter()` in `src/lib/authz.ts`: Admin plus the case's current team. It applies to the case page and every sub-action (404 for anyone else), the Matters list and its search, the dashboard counts, Tasks, Calendar, the `.ics` feed, the Documents library, Reports and their exports, and both file-download routes. A task on such a case can only be given to someone who can see it.
+- **A case's details couldn't be changed after creation.** A typo in the title, court number or judge was permanent. Added **Edit details** on the Overview card: every intake field except the reference and matter type (the type owns the lifecycle). It's open to Admin plus the case's Lead/Support. Confidentiality changes are Admin-only. It's audited with exactly the changed fields (before → after), and the Activity tab now shows those as "was → now" instead of raw JSON.
+- **Amount at stake, counter-claim and cause-of-action date had no way in.** They were in the database and shown in Key facts, reports and the value filter, but no form collected them. They're now on intake step 1 and in Edit details. Money is typed with commas, stored as whole UGX, and anything that isn't a whole number is refused.
+- **The ECCMIS link was saved but never shown.** It's now an "Open in ECCMIS" link in Court & forum.
+- **Links could be `javascript:` URLs.** The ECCMIS link, the case source link and the contract source link only accepted "a valid URL", which `javascript:alert(1)` is. They are now http(s) only.
+- **A supporting lawyer could reassign the case team**, including removing the lead (the button was hidden but the server action allowed it). Reassigning is now Admin-only on the server too. Only active lawyers can be put on a case, at creation and on reassign. The category, court and legal recipient chosen at intake are checked as well.
+- **The team dialog could undo a change.** It kept the team from when the page first loaded, so reopening it after a change showed the old team, and saving put it back. It now resets whenever the team changes.
+- **Any lawyer could add hearings/deadlines to, or record outcomes on, a case they weren't on.** This now needs the case's team or an Admin. The assignee must be an active colleague.
+- **A deactivated user's calendar subscription kept working**, feeding their old schedule to their phone. The `.ics` token now stops when the account is deactivated or deleted.
+- **An upload could be linked as evidence to another case's timeline event**, and its folder wasn't checked. Both are now validated.
+- **Typing letters in the Matters value filter crashed the page.** Now ignored.
+- **The review step promised a "full read-back" but showed 13 of ~35 fields.** It now lists every field, grouped like the case page. Its dates use the same format as everywhere else.
+- **"Not before a court" still saved court details typed before ticking it.** They're now dropped. A bad ECCMIS link on that step now shows its error (the step had no error display at all).
+- **"Save & exit" could lose the last ~0.7s of typing**, and a pending autosave could bring back a draft just after the case was created. Both fixed.
+- **The top-bar Search box did nothing** (no handler, no palette). It now searches cases (title, reference, court/ECCMIS number, parties), contracts and documents, with Ctrl K / ⌘K from anywhere, arrow keys and Enter. On phones it's a search icon. It only returns what that person could open. It's hidden for Superadmin.
+- **On phones, a grey shadow strip sat on the right edge of every page**, from closed side panels, whose fields were also still reachable with Tab. Closed panels are now `invisible`.
+- **Activity tab:** now includes tasks, deadlines and hearings, and labels edits, source-link changes and deletion instead of showing raw action codes.
+
+**`e2e/case-audit.spec.ts`** creates three throwaway lawyers and one case with **every intake field filled**, then checks:
+
+- Bad input is refused: a decimal amount, and a `javascript:` ECCMIS link.
+- The review step reads back every value.
+- The case page shows every value.
+- The database holds exactly what was entered (with `E2E_DATABASE_URL`):
+  - each column, with dates stored as days and the reported time stored as UTC
+  - the Lead/Support assignments, both party rows, both calendar deadlines (end of day Kampala), the first note and the stage history
+  - the document's SHA-256 matching the original, with the file on disk not readable as plaintext (`E2E_STORAGE_DIR`)
+  - the audit rows
+- An edit shows up on the page, in the database and as a before/after audit row.
+- The case is found by court number, ECCMIS number, party name, value range and Ctrl K.
+- The lead lawyer can edit it, but can't change the team or confidentiality.
+- After it's made Highly Confidential, a lawyer not on it can't find it, open it, download its file, or see its deadline on the calendar.
+- Reassigning the lead moves access with it, and the history is kept.
+
+It removes everything it created afterwards. `cleanupE2E` was also fixed: with more than one leftover test lawyer it waited on the wrong row.
+
+Also logged here from 2026-11-26/27 (previously unrecorded):
+
+- **Voice notes play inline with a real waveform** (decoded from the audio, filling in as it plays, click or arrow keys to seek). Recording shows a live level meter and timer. The note above that "there is no voice-note waveform" is out of date.
+- **Reminders on Vercel:** pg-boss can't run inside serverless functions. `/api/jobs/tick` (Bearer `CRON_SECRET`) runs the due jobs instead. It's called every 5 minutes by `.github/workflows/jobs-tick.yml`, with a daily Vercel cron as a backup. `JOBS_ENABLED=false` is set on Vercel.
+- **E2E runs always clean up** (an `afterAll` removes every "E2E …" matter and lawyer, pass or fail), and they retry the live site's occasional aborted navigation.
+
+Verified: `tsc`, `eslint`, `vitest` (98 tests, 7 new) and the full Playwright suite locally (see below for live).
+
 ## E2E suite now drives every feature, not just every page — and found 3 real bugs (2026-11-25)
 
 - **The lifecycle test now uses the features, not just opens the pages** (26 tests). Admin assigns the test lawyer a task, adds a deadline (case menu) and a timeline event, checks the deadline on the calendar and in the `.ics` feed, uploads a PDF and previews and downloads it (and confirms a signed-out request for the same link is refused), posts in the case discussion with an attached file and a **recorded voice note** (Chrome runs with a fake microphone/camera), and **joins the case video call** (LiveKit room and control bar load). The lawyer then sees the notification badge, finds the task under Tasks and marks it done, sees the deadline on their calendar, opens the voice note and confirms it actually loads and decodes, opens the attachment, replies in the case, posts from the Chat Hub, and adds and removes a personal calendar entry. Everything is removed with the matter at the end.

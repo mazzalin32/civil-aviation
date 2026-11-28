@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { requireMatterAccess, requireTaskAssign, canEditMatter } from "@/lib/authz";
+import { requireMatterAccess, requireTaskAssign, canAccessMatter, canEditMatter } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { taskSchema, naSchema } from "@/lib/validation/calendar";
@@ -30,10 +30,12 @@ export async function addTask(raw: unknown): Promise<ActionResult> {
 
   const [matter, assignee] = await Promise.all([
     db.matter.findUnique({ where: { id: matterId }, select: { reference: true, title: true, deletedAt: true } }),
-    db.user.findUnique({ where: { id: assigneeId }, select: { isActive: true, deletedAt: true, organizationId: true } }),
+    db.user.findUnique({ where: { id: assigneeId }, select: { id: true, role: true, isActive: true, deletedAt: true, organizationId: true } }),
   ]);
   if (!matter || matter.deletedAt) return { error: "That case no longer exists." };
   if (!assignee?.isActive || assignee.deletedAt || assignee.organizationId !== user.organizationId) return { error: "Choose an active person to assign this task to." };
+  // A Highly Confidential case is invisible to anyone not on it — they couldn't see or do the task.
+  if (!(await canAccessMatter(assignee, matterId))) return { error: "This case is highly confidential — assign the task to someone on the case team." };
 
   const task = await db.task.create({ data: { matterId, title, assigneeId, dueAt: new Date(dueAt), createdById: user.id } });
   await writeAudit({ userId: user.id, action: "task.add", entity: "Task", entityId: task.id, after: { title, assigneeId } });

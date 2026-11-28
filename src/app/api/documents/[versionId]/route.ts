@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/session";
+import { canAccessMatter } from "@/lib/authz";
 import { db } from "@/lib/db";
 import { writeAudit } from "@/lib/audit";
 import { getObject } from "@/lib/documents/storage";
@@ -25,8 +26,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!version || version.document.deletedAt) return new NextResponse("Not found", { status: 404 });
 
   const { document } = version;
-  // Never serve another organisation's document, even to a signed-in user elsewhere on the platform.
-  if (document.matter.organizationId !== user.organizationId) return new NextResponse("Not found", { status: 404 });
+  // Never serve another organisation's document, a deleted case's, or a Highly Confidential case's
+  // to someone not on it — same visibility rule as the case page itself.
+  if (!(await canAccessMatter(user, document.matter.id))) return new NextResponse("Not found", { status: 404 });
 
   const action = (request.nextUrl.searchParams.get("action") ?? "view") as "view" | "download" | "print";
   const isHighlyConfidential = document.confidentiality === "HIGHLY_CONFIDENTIAL" || document.matter.confidentiality === "HIGHLY_CONFIDENTIAL";

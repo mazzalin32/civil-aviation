@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import ExcelJS from "exceljs";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session";
+import { visibleMattersWhere } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { formatDate, formatUGX } from "@/lib/time";
 import { buildCaseOrderBy, buildCaseWhere, parseCaseFilters, PRIORITY_RANK } from "@/app/(app)/cases/filters";
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest) {
   const format = url.searchParams.get("format") === "pdf" ? "pdf" : url.searchParams.get("format") === "csv" ? "csv" : "xlsx";
   const tab = (url.searchParams.get("tab") ?? "register") as Tab;
   const filters = parseCaseFilters(Object.fromEntries(url.searchParams));
-  const where = buildCaseWhere(filters, me.organizationId);
+  const where = buildCaseWhere(filters, visibleMattersWhere(me));
   const inactiveDays = Number(url.searchParams.get("inactiveDays")) > 0 ? Number(url.searchParams.get("inactiveDays")) : 30;
 
   const matters = await db.matter.findMany({

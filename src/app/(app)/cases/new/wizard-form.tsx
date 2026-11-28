@@ -102,6 +102,7 @@ export function WizardForm({
 
   function errorsFor(i: number): StepErrors {
     if (i >= STEP_SCHEMAS.length) return {};
+    if (i === 4 && data.court?.skip) return {}; // nothing on the court step applies then
     const result = STEP_SCHEMAS[i].safeParse(data[STEP_KEYS[i]] ?? {});
     if (result.success) return {};
     const out: StepErrors = {};
@@ -134,6 +135,8 @@ export function WizardForm({
       setError("Some required information is missing — it is highlighted below.");
       return;
     }
+    // A pending autosave firing after the case is created would bring the draft back.
+    clearTimeout(saveTimer.current);
     startTransition(async () => {
       if (!ackDuplicates) {
         const names = [data.position?.partyName, ...(data.parties?.rows ?? []).map((r) => r.name)].filter((n): n is string => Boolean(n));
@@ -145,7 +148,7 @@ export function WizardForm({
         position: positionSchema.parse(data.position),
         service: serviceSchema.parse(data.service ?? {}),
         parties: partiesSchema.parse(data.parties ?? {}),
-        court: courtSchema.parse(data.court ?? {}),
+        court: data.court?.skip ? courtSchema.parse({ skip: true }) : courtSchema.parse(data.court ?? {}),
         representation: representationSchema.parse(data.representation),
         stage: stageSchema.parse(data.stage),
       }), "Case created");
@@ -184,7 +187,16 @@ export function WizardForm({
       <PageHeader
         title="New Matter"
         actions={
-          <Button type="button" onClick={() => router.push("/cases")}>
+          <Button
+            type="button"
+            onClick={async () => {
+              // The autosave is debounced — write the latest state now, or the last few
+              // keystrokes before leaving would be lost.
+              clearTimeout(saveTimer.current);
+              await withToast(saveDraft(data), "Draft saved");
+              router.push("/cases");
+            }}
+          >
             <X className="size-4" /> Save & exit
           </Button>
         }
@@ -203,7 +215,7 @@ export function WizardForm({
             {step === 1 && <PositionStep value={data.position ?? {}} onChange={(p) => patch("position", p)} errors={errors} />}
             {step === 2 && <ServiceStep value={data.service ?? {}} onChange={(p) => patch("service", p)} position={data.position ?? {}} lawyers={lawyers} />}
             {step === 3 && <PartiesStep value={data.parties ?? {}} onChange={(p) => patch("parties", p)} />}
-            {step === 4 && <CourtStep value={data.court ?? {}} onChange={(p) => patch("court", p)} forums={forums} />}
+            {step === 4 && <CourtStep value={data.court ?? {}} onChange={(p) => patch("court", p)} forums={forums} errors={errors} />}
             {step === 5 && <RepresentationStep value={data.representation ?? {}} onChange={(p) => patch("representation", p)} errors={errors} lawyers={lawyers} />}
             {step === 6 && <StageStep value={data.stage ?? {}} onChange={(p) => patch("stage", p)} errors={errors} stages={stages} hasMatterType={Boolean(matterType)} />}
             {step === 7 && <DocumentsStep files={files} onFiles={setFiles} folders={folders} folderId={folderId} onFolder={setFolderId} />}
@@ -217,7 +229,9 @@ export function WizardForm({
                 forumName={forumName}
                 leadName={leadName}
                 supportNames={(data.representation?.supportUserIds ?? []).map((id) => lawyers.find((l) => l.id === id)?.name).filter((n): n is string => Boolean(n))}
-                fileCount={files.length}
+                recipientName={lawyers.find((l) => l.id === data.service?.recipientId)?.name}
+                fileNames={files.map((f) => f.name)}
+                folderName={folders.find((f) => f.id === folderId)?.name}
               />
             )}
 

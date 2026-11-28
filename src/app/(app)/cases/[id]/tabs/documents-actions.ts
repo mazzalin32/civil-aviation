@@ -28,6 +28,14 @@ export async function uploadDocument(formData: FormData): Promise<ActionResult> 
   const { matterId, folderId, confidentiality, tags, linkedEventId } = parsed.data;
   const user = await requireMatterAccess(matterId);
 
+  const [folder, linkedEvent] = await Promise.all([
+    db.documentFolder.findUnique({ where: { id: folderId }, select: { isActive: true } }),
+    linkedEventId ? db.event.findUnique({ where: { id: linkedEventId }, select: { matterId: true } }) : null,
+  ]);
+  if (!folder?.isActive) return { error: "Choose a folder for this document." };
+  // Evidence can only be linked to an event on this same case.
+  if (linkedEventId && linkedEvent?.matterId !== matterId) return { error: "That timeline event isn't on this case." };
+
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a file first." };
   if (file.size > MAX_UPLOAD_BYTES) return { error: "That file is larger than the 25MB limit." };

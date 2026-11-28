@@ -2,7 +2,7 @@ import { kampalaDate } from "@/lib/time";
 import { NextResponse, type NextRequest } from "next/server";
 import { createEvents, type EventAttributes } from "ics";
 import { db } from "@/lib/db";
-import { orgId } from "@/lib/org";
+import { visibleMattersWhere } from "@/lib/authz";
 
 function toDateArray(d: Date): [number, number, number, number, number] {
   return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes()];
@@ -17,11 +17,13 @@ export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
   if (!token) return new NextResponse("Missing token", { status: 401 });
 
-  const user = await db.user.findUnique({ where: { icsToken: token }, select: { id: true, role: true, organizationId: true } });
-  if (!user) return new NextResponse("Invalid token", { status: 401 });
+  const user = await db.user.findUnique({ where: { icsToken: token }, select: { id: true, role: true, organizationId: true, isActive: true, deletedAt: true } });
+  // A deactivated or deleted account's subscription must stop, not keep feeding its old schedule.
+  if (!user || !user.isActive || user.deletedAt) return new NextResponse("Invalid token", { status: 401 });
 
   const notDeleted = { NOT: { matter: { deletedAt: { not: null } } } };
-  const sameOrg = { OR: [{ matterId: null }, { matter: { organizationId: orgId(user.organizationId) } }] };
+  const visible = visibleMattersWhere(user);
+  const sameOrg = { OR: [{ matterId: null }, { matter: visible }] };
   const where =
     user.role === "ADMIN" ? { ...notDeleted, ...sameOrg } : { AND: [notDeleted, sameOrg], OR: [{ assigneeId: user.id }, { userId: user.id }] };
   const [entries, tasks] = await Promise.all([
@@ -29,8 +31,8 @@ export async function GET(request: NextRequest) {
     db.task.findMany({
       where:
         user.role === "ADMIN"
-          ? { ...notDeleted, matter: { organizationId: orgId(user.organizationId) } }
-          : { ...notDeleted, assigneeId: user.id, matter: { organizationId: orgId(user.organizationId) } },
+          ? { ...notDeleted, matter: visible }
+          : { ...notDeleted, assigneeId: user.id, matter: visible },
       include: { matter: { select: { reference: true } } },
     }),
   ]);

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import crypto from "node:crypto";
 import { db } from "@/lib/db";
 import { getCurrentUser } from "@/lib/session";
-import { canAccessMatter } from "@/lib/authz";
+import { canAccessMatter, canEditMatter } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { personalEntrySchema, recordOutcomeSchema, scheduleEntrySchema } from "@/lib/validation/calendar";
 
@@ -49,8 +49,7 @@ export async function addPersonalEntry(formData: FormData): Promise<ActionResult
 
   let matterId: string | null = null;
   if (parsed.data.matterId) {
-    const matter = await db.matter.findUnique({ where: { id: parsed.data.matterId }, select: { organizationId: true, deletedAt: true } });
-    if (!matter || matter.deletedAt || matter.organizationId !== user.organizationId) return { error: "That case no longer exists." };
+    if (!(await canAccessMatter(user, parsed.data.matterId))) return { error: "That case no longer exists." };
     matterId = parsed.data.matterId;
   }
 
@@ -74,8 +73,13 @@ export async function scheduleEntry(raw: unknown): Promise<ActionResult> {
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
   const { matterId, kind, title, startsAt, forumId, courtroom, purpose, isCritical, assigneeId } = parsed.data;
   const user = await requireUser();
-  const allowed = await canAccessMatter(user.id, user.role, matterId, user.organizationId);
-  if (!allowed) return { error: "You don't have access to this case." };
+  // Scheduling on a case is changing the case — same gate as the case page's ⋯ menu.
+  const allowed = (await canAccessMatter(user, matterId)) && (await canEditMatter(user.id, user.role, matterId));
+  if (!allowed) return { error: "Only the case's team or an Admin can schedule on this case." };
+  if (assigneeId) {
+    const assignee = await db.user.findUnique({ where: { id: assigneeId }, select: { organizationId: true, isActive: true } });
+    if (!assignee?.isActive || assignee.organizationId !== user.organizationId) return { error: "Choose an active person from your organisation." };
+  }
 
   const entry = await db.calendarEntry.create({
     data: {
@@ -120,8 +124,8 @@ export async function recordOutcome(raw: unknown): Promise<ActionResult> {
   const entry = await db.calendarEntry.findUnique({ where: { id: entryId } });
   if (!entry) return { error: "That calendar entry no longer exists." };
   if (entry.matterId) {
-    const allowed = await canAccessMatter(user.id, user.role, entry.matterId, user.organizationId);
-    if (!allowed) return { error: "You don't have access to this case." };
+    const allowed = (await canAccessMatter(user, entry.matterId)) && (await canEditMatter(user.id, user.role, entry.matterId));
+    if (!allowed) return { error: "Only the case's team or an Admin can record this outcome." };
   }
   if (entry.status !== "OPEN") return { error: "This entry's outcome was already recorded." };
   if (outcomeType === "ADJOURNED" && !nextDate) return { error: "Adjournment needs a next date." };

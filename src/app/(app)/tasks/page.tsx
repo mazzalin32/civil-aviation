@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Clock } from "lucide-react";
 import { db } from "@/lib/db";
-import { requireRole } from "@/lib/authz";
+import { requireRole, visibleMattersWhere } from "@/lib/authz";
 import { orgId } from "@/lib/org";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +37,7 @@ export default async function Page() {
   const tasks = await db.task.findMany({
     where: {
       status: "OPEN",
-      matter: { deletedAt: null, organizationId: orgId(me.organizationId) }, // department-wide for everyone (within this org); changing a task is gated per action
+      matter: visibleMattersWhere(me), // department-wide (minus Highly Confidential cases you're not on); changing a task is gated per action
     },
     orderBy: { dueAt: "asc" },
     select: {

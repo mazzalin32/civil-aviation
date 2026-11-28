@@ -67,6 +67,15 @@ export function IdentificationStep({
             <Options values={REPORT_METHODS} />
           </Select>
         </Field>
+        <Field label="Cause of action date" htmlFor="i-cause" error={errors.causeOfActionDate} hint="When the dispute arose, if known.">
+          <Input id="i-cause" type="date" value={value.causeOfActionDate ?? ""} onChange={(e) => onChange({ causeOfActionDate: e.target.value })} />
+        </Field>
+        <Field label="Amount at stake (UGX)" htmlFor="i-amount" error={errors.amountClaimed} hint="What is claimed — by CAA or against it.">
+          <Input id="i-amount" inputMode="numeric" value={value.amountClaimed ?? ""} onChange={(e) => onChange({ amountClaimed: e.target.value })} placeholder="e.g. 250,000,000" className="tabular-nums" />
+        </Field>
+        <Field label="Counter-claim (UGX)" htmlFor="i-against" error={errors.amountAgainst} hint="Any separate amount claimed back.">
+          <Input id="i-against" inputMode="numeric" value={value.amountAgainst ?? ""} onChange={(e) => onChange({ amountAgainst: e.target.value })} placeholder="Optional" className="tabular-nums" />
+        </Field>
         <Field label="Brief description" htmlFor="i-desc" error={errors.description} className="sm:col-span-2 xl:col-span-3">
           <Textarea id="i-desc" value={value.description ?? ""} onChange={(e) => onChange({ description: e.target.value })} placeholder="How the matter originated…" />
         </Field>

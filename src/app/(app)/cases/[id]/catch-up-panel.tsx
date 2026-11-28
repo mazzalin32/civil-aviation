@@ -16,9 +16,11 @@ import { ReassignDialog } from "./reassign-dialog";
 import { IntakeDetails, StatusBanner, type Intake, type StatusInfo } from "./overview-details";
 import { withToast } from "@/components/ui/toast";
 import { PartiesTab, type PartyRow } from "./tabs/parties-tab";
+import { EditDetailsDialog, type MatterDetails } from "./edit-details-dialog";
 
 export type KeyFacts = {
   amountClaimed: string | null;
+  amountAgainst: string | null;
   ucaaRole: string;
   judge: string | null;
   opposingCounsel: string | null;
@@ -70,6 +72,10 @@ export function CatchUpPanel({
   lawyers,
   deadlines,
   parties,
+  details,
+  categories,
+  forums,
+  isAdmin,
 }: {
   matterId: string;
   snapshot: Snapshot;
@@ -84,11 +90,16 @@ export function CatchUpPanel({
   lawyers: { id: string; name: string; workload: number }[];
   deadlines: { id: string; title: string; dueAt: string; isCritical: boolean }[];
   parties: PartyRow[];
+  details: MatterDetails;
+  categories: { id: string; name: string }[];
+  forums: { id: string; name: string }[];
+  isAdmin: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const [sourceUrlOpen, setSourceUrlOpen] = useState(false);
   const [partiesOpen, setPartiesOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string>();
   const [now] = useState(() => Date.now());
@@ -107,6 +118,11 @@ export function CatchUpPanel({
       <div className="rounded-card border border-border bg-surface p-5 shadow-card">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="m-0 text-base font-semibold">Overview</h2>
+          {canMutate && (
+            <Button type="button" size="sm" className="ml-auto" onClick={() => setDetailsOpen(true)}>
+              <Pencil className="size-3.5" /> Edit details
+            </Button>
+          )}
         </div>
         <StatusBanner info={status} now={now} />
         <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -188,9 +204,15 @@ export function CatchUpPanel({
           </div>
           <dl className="m-0 grid gap-2.5 text-[13px]">
             <div className="flex justify-between gap-3">
-              <dt className="text-text-muted">Amount claimed</dt>
+              <dt className="text-text-muted">Amount at stake</dt>
               <dd className="m-0 text-right font-medium tabular-nums">{facts.amountClaimed ? formatUGX(BigInt(facts.amountClaimed)) : "—"}</dd>
             </div>
+            {facts.amountAgainst && (
+              <div className="flex justify-between gap-3">
+                <dt className="text-text-muted">Counter-claim</dt>
+                <dd className="m-0 text-right font-medium tabular-nums">{formatUGX(BigInt(facts.amountAgainst))}</dd>
+              </div>
+            )}
             <div className="flex justify-between gap-3">
               <dt className="text-text-muted">CAA position</dt>
               <dd className="m-0 text-right font-medium">{UCAA_POSITIONS.find((r) => r.value === facts.ucaaRole)?.label ?? facts.ucaaRole}</dd>
@@ -270,6 +292,7 @@ export function CatchUpPanel({
 
       {canManageTeam && (
         <ReassignDialog
+          key={team.map((t) => `${t.role}:${t.id}`).join(",")} // reset picks when the team changes (see header.tsx)
           matterId={matterId}
           lawyers={lawyers}
           currentLeadId={team.find((t) => t.role === "LEAD")?.id}
@@ -300,6 +323,18 @@ export function CatchUpPanel({
           </div>
         </form>
       </SlideOver>
+
+      {canMutate && (
+        <EditDetailsDialog
+          matterId={matterId}
+          details={details}
+          categories={categories}
+          forums={forums}
+          isAdmin={isAdmin}
+          open={detailsOpen}
+          onClose={() => setDetailsOpen(false)}
+        />
+      )}
 
       <SlideOver open={partiesOpen} onClose={() => setPartiesOpen(false)} title="Manage parties">
         <PartiesTab matterId={matterId} parties={parties} />
