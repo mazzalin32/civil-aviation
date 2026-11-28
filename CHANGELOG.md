@@ -46,7 +46,7 @@ Also logged here from 2026-11-26/27 (previously unrecorded):
 - **Reminders on Vercel:** pg-boss can't run inside serverless functions. `/api/jobs/tick` (Bearer `CRON_SECRET`) runs the due jobs instead. It's called every 5 minutes by `.github/workflows/jobs-tick.yml`, with a daily Vercel cron as a backup. `JOBS_ENABLED=false` is set on Vercel.
 - **E2E runs always clean up** (an `afterAll` removes every "E2E …" matter and lawyer, pass or fail), and they retry the live site's occasional aborted navigation.
 
-Verified: `tsc`, `eslint`, `vitest` (98 tests, 7 new) and the full Playwright suite locally (see below for live).
+Verified: `tsc`, `eslint` and `vitest` (98 tests, 7 new) all clean. Full Playwright suite: **35 passed** locally and **33 passed live** (civil-aviation.vercel.app, after deploying `75aacec`), 0 failed. The live skips are by design: the database-row checks (no live DB URL in tests), the seeded-lawyer page sweep, the real jobs tick (needs `E2E_CRON_SECRET`) and the one-off cleanup. Test data was removed after both runs.
 
 ## E2E suite now drives every feature, not just every page — and found 3 real bugs (2026-11-25)
 
