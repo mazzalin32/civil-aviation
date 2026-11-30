@@ -170,8 +170,11 @@ export function seen(page: Page, text: string) {
 }
 
 /** Accept every confirm() dialog for the rest of the test (destructive menu actions use them). */
+const hooked = new WeakSet<Page>();
 export function acceptDialogs(page: Page) {
-  page.on("dialog", (d) => d.accept());
+  if (hooked.has(page)) return; // a second listener would try to accept an already-accepted dialog and throw
+  hooked.add(page);
+  page.on("dialog", (d) => void d.accept().catch(() => {}));
 }
 
 /**

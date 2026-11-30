@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ExternalLink, Pin, Search, Users, Video } from "lucide-react";
+import { ChevronDown, ExternalLink, Pin, Search, Star, Users, Video } from "lucide-react";
 import { Avatar } from "@/components/app/avatar";
 import { getStatusDotColor } from "@/components/app/chat/chat-utils";
 import type { CaseConversationSummary } from "./types";
@@ -13,6 +13,9 @@ export function HubHeader({
   pinnedCount = 0,
   showPinned = false,
   onTogglePinned,
+  starredCount = 0,
+  showStarred = false,
+  onToggleStarred,
   showSearch = false,
   onToggleSearch,
   onCall,
@@ -21,6 +24,9 @@ export function HubHeader({
   pinnedCount?: number;
   showPinned?: boolean;
   onTogglePinned?: () => void;
+  starredCount?: number;
+  showStarred?: boolean;
+  onToggleStarred?: () => void;
   showSearch?: boolean;
   onToggleSearch?: () => void;
   onCall?: () => void;
@@ -95,6 +101,19 @@ export function HubHeader({
           {pinnedCount > 0 && (
             <span className="rounded-full bg-primary/20 px-1.5 py-0.2 text-[10px] font-semibold text-primary">{pinnedCount}</span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleStarred}
+          className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition-colors ${
+            showStarred ? "bg-surface-muted text-text font-medium" : "text-text-muted hover:bg-surface-muted hover:text-text"
+          }`}
+          title="Starred messages"
+        >
+          <Star className={`size-3.5 ${starredCount > 0 ? "fill-current text-warning" : ""}`} />
+          <span>Starred</span>
+          {starredCount > 0 && <span className="rounded-full bg-warning/20 px-1.5 py-0.2 text-[10px] font-semibold text-warning">{starredCount}</span>}
         </button>
 
         <button

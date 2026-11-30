@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { Link2, Paperclip, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VoiceRecorder } from "@/components/app/voice-recorder";
+import { EmojiButton } from "@/components/app/chat/emoji-button";
 import { MentionPopover } from "@/components/app/chat/mention-popover";
 import { PendingAttachments } from "@/components/app/chat/pending-attachments";
 import { ReplyBar } from "@/components/app/chat/reply";
@@ -80,6 +81,8 @@ export function TabComposer({ composer }: { composer: MessageComposer }) {
         </button>
 
         <VoiceRecorder onRecorded={composer.addFile} />
+
+        <EmojiButton textareaRef={textareaRef} className="grid size-11 shrink-0 place-items-center rounded-control text-text-muted hover:bg-surface-muted hover:text-text" />
 
         <textarea
           ref={textareaRef}

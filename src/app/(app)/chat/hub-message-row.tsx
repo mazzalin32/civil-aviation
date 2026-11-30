@@ -1,52 +1,86 @@
 "use client";
 
 import { useState } from "react";
-import { Pencil, Pin, PinOff, Reply, Trash2 } from "lucide-react";
+import { Pin, Star } from "lucide-react";
 import { Avatar } from "@/components/app/avatar";
 import { AttachmentChip } from "@/components/app/chat/attachment-chip";
+import { DeletedMessage } from "@/components/app/chat/deleted-message";
+import { ForwardedLabel } from "@/components/app/chat/forwarded-label";
 import { InlineEditor } from "@/components/app/chat/inline-editor";
 import { MentionText } from "@/components/app/chat/mention-text";
+import { MessageTicks } from "@/components/app/chat/message-ticks";
+import { MessageToolbar } from "@/components/app/chat/message-toolbar";
+import type { ReceiptStatus } from "@/lib/chat/receipts";
+import { ReactionChips } from "@/components/app/chat/reaction-chips";
 import { ReplyQuote } from "@/components/app/chat/reply";
 import { serializeMentions } from "@/components/app/chat/chat-utils";
 import type { PreviewFile } from "@/components/app/file-preview-modal";
-import { checkCanDeleteMessage, checkCanEditMessage } from "@/lib/chat/rules";
+import { checkCanEditMessage } from "@/lib/chat/rules";
 import { mentionsToHandles } from "@/lib/mentions";
 import { formatDate } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 
-/** One message in the Chat hub: avatar, author, time, body, attachments and a hover toolbar. */
+/** One message in the Chat hub: avatar, author, time, body, attachments, reactions and a hover toolbar. */
 export function HubMessageRow({
   message: m,
+  currentUserId,
   isMine,
   assignmentRole,
   highlighted,
   canPin,
+  canForward,
   readOnly,
   isAdmin,
   onPin,
   onDelete,
   onReply,
   onEdit,
+  onReact,
+  onStar,
+  onForward,
+  onInfo,
+  receiptStatus,
   onPreview,
 }: {
   message: SerializedChatMessage;
+  currentUserId: string;
   isMine: boolean;
   /** LEAD / SUPPORT badge next to the author, when they're on the case team. */
   assignmentRole: string | null;
   highlighted: boolean;
   canPin: boolean;
+  canForward: boolean;
   readOnly: boolean;
   isAdmin: boolean;
   onPin: (messageId: string, isPinned: boolean) => void;
-  onDelete: (messageId: string) => void;
+  /** Opens the delete dialog (for me / for everyone). */
+  onDelete: (message: SerializedChatMessage) => void;
   onReply: (message: SerializedChatMessage) => void;
   onEdit: (messageId: string, body: string) => Promise<boolean>;
+  onReact: (messageId: string, emoji: string) => void;
+  onStar: (messageId: string, starred: boolean) => void;
+  onForward: (message: SerializedChatMessage) => void;
+  /** Opens "Message info" (your own messages). */
+  onInfo: (message: SerializedChatMessage) => void;
+  /** Ticks for your own message (null on other people's). */
+  receiptStatus: ReceiptStatus | null;
   onPreview: (file: PreviewFile) => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const canDelete = !readOnly && checkCanDeleteMessage({ isAuthor: isMine, isAdmin, createdAt: m.createdAt, matterStatus: "OPEN" }).ok;
   const canEdit = !readOnly && checkCanEditMessage({ isAuthor: isMine, createdAt: m.createdAt, matterStatus: "OPEN" }).ok;
+
+  if (m.deletedAt) {
+    return (
+      <div id={`msg-${m.id}`} className="flex items-start gap-3 rounded-lg p-2">
+        <Avatar name={m.authorName} seed={m.authorId} className="mt-0.5 size-8 shrink-0 rounded-full text-xs opacity-60" />
+        <div className="min-w-0 flex-1">
+          <span className="text-[13px] font-semibold text-text-muted">{m.authorName}</span>
+          <DeletedMessage message={m} isAdmin={isAdmin} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -70,6 +104,7 @@ export function HubMessageRow({
             </span>
           )}
           <time className="text-[10px] text-text-muted">{formatDate(new Date(m.createdAt), { hour: "numeric", minute: "2-digit" })}</time>
+          {receiptStatus && <MessageTicks status={receiptStatus} />}
           {m.editedAt && (
             <span className="text-[10px] text-text-muted" title={`Edited ${formatDate(new Date(m.editedAt), { hour: "numeric", minute: "2-digit" })}`}>
               (edited)
@@ -80,8 +115,10 @@ export function HubMessageRow({
               <Pin className="size-2.5" /> Pinned
             </span>
           )}
+          {m.starred && <Star className="size-3 fill-current text-warning" aria-label="Starred" />}
         </div>
 
+        {m.forwardedFrom && <ForwardedLabel from={m.forwardedFrom} />}
         {m.replyTo && <ReplyQuote replyTo={m.replyTo} />}
 
         {editing ? (
@@ -105,52 +142,27 @@ export function HubMessageRow({
             ))}
           </div>
         )}
+
+        <ReactionChips reactions={m.reactions} currentUserId={currentUserId} onToggle={(emoji) => onReact(m.id, emoji)} />
       </div>
 
-      {/* Floating hover toolbar */}
       {!editing && (
-        <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-border/60 bg-surface px-1 py-0.5 shadow-xs opacity-0 transition-opacity group-hover:opacity-100">
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => onReply(m)}
-              className="rounded p-1 text-text-muted hover:bg-surface-muted hover:text-text"
-              title="Reply"
-            >
-              <Reply className="size-3.5" />
-            </button>
-          )}
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className="rounded p-1 text-text-muted hover:bg-surface-muted hover:text-text"
-              title="Edit message"
-            >
-              <Pencil className="size-3.5" />
-            </button>
-          )}
-          {canPin && !readOnly && (
-            <button
-              type="button"
-              onClick={() => onPin(m.id, !m.isPinned)}
-              className="rounded p-1 text-text-muted hover:bg-surface-muted hover:text-text"
-              title={m.isPinned ? "Unpin message" : "Pin message"}
-            >
-              {m.isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
-            </button>
-          )}
-          {canDelete && (
-            <button
-              type="button"
-              onClick={() => onDelete(m.id)}
-              className="rounded p-1 text-text-muted hover:bg-danger-soft hover:text-danger"
-              title="Delete message"
-            >
-              <Trash2 className="size-3.5" />
-            </button>
-          )}
-        </div>
+        <MessageToolbar
+          message={m}
+          variant="hub"
+          readOnly={readOnly}
+          canEdit={canEdit}
+          canPin={canPin}
+          canForward={canForward}
+          onReact={(emoji) => onReact(m.id, emoji)}
+          onReply={() => onReply(m)}
+          onEdit={() => setEditing(true)}
+          onPin={() => onPin(m.id, !m.isPinned)}
+          onStar={() => onStar(m.id, !m.starred)}
+          onForward={() => onForward(m)}
+          onDelete={() => onDelete(m)}
+          onInfo={receiptStatus ? () => onInfo(m) : undefined}
+        />
       )}
     </div>
   );

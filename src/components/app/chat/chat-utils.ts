@@ -68,8 +68,15 @@ export function messageChanged(a: SerializedChatMessage, b: SerializedChatMessag
     a.isPinned !== b.isPinned ||
     a.pinnedAt !== b.pinnedAt ||
     a.attachments.length !== b.attachments.length ||
-    a.mentions.length !== b.mentions.length
+    a.mentions.length !== b.mentions.length ||
+    a.forwardedFrom !== b.forwardedFrom ||
+    reactionSignature(a) !== reactionSignature(b)
   );
+}
+
+/** Who reacted with what, as one comparable string — so a new or removed reaction shows as a change. */
+export function reactionSignature(m: SerializedChatMessage): string {
+  return m.reactions.map((r) => `${r.emoji}:${r.users.map((u) => u.id).join(",")}`).join("|");
 }
 
 /** The latest moment anything in these messages changed (ISO), or null for an empty thread — where live polling starts. */

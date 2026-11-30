@@ -1,5 +1,29 @@
 # Changelog
 
+## Chat step 2: reactions, forward, star, delete for me/everyone, emoji, read ticks, typing (2026-11-30)
+
+WhatsApp-style chat features, in the Chat hub and the case Discussion tab, for case threads and the department channel.
+
+**2a**
+- **Reactions.** Hover a message → React: six one-tap emoji or the full picker (search, categories, recents). Chips under the message show counts and who (tooltip); click yours to take it back. Up to 5 different reactions per person per message. Only a single real emoji is accepted (server-checked). Live on everyone's screen via the sync poll (reactions bump the message's `updatedAt`). Audited.
+- **Emoji button in both composers**, inserting at the cursor.
+- **Forward** a message into up to 5 other chats you're on (a new message from you, labelled "Forwarded from <case reference | Department chat>"). Case-to-case keeps the uploaded files (same encrypted bytes re-listed); linked case documents and the department channel don't carry files. **Rules:** a Normal case's messages can go anywhere you can chat; a Confidential case's only to other case chats, never the organisation-wide department channel; a Highly Confidential case's nowhere. Each destination is checked on its own (case visible to you, you're on it, not closed). Audited per destination. Unit-tested (`forwardPolicy`).
+- **Star** messages (private to you), with a "Starred" drawer per conversation that jumps to the message. Not audited (per-person view state).
+- **Delete for me / for everyone.** The delete button now opens a dialog. "For me" hides it from your view only (it stays for everyone else, and after a reload). "For everyone" is the existing soft delete (author within 15 minutes, or an Admin) and now leaves a "This message was deleted" placeholder instead of vanishing. **Deleted words are no longer sent to anyone's browser except an Admin's** (the server blanks body, attachments and mentions), and an Admin can still open the original with "Show original". Replies no longer quote a deleted original.
+- Pinning now shows at once on your own screen instead of waiting for the next poll.
+- **Schema (migration `20261130110000_chat_reactions_stars_forwards`):** `MessageReaction`, `MessageUserState` (star / hidden), `forwardedFrom` on both message tables; each reaction/state row belongs to exactly one message (CHECK constraint).
+- Messages are now serialized *for* a viewer (their stars, what they've hidden, whether they're an Admin): `ChatViewer` threads through `lib/chat/messages.ts`, `department.ts`, `sync.ts` and the actions. New server actions in `app/(app)/chat/message-actions.ts`.
+
+**2b**
+- **Ticks on your own messages:** ✓ sent, ✓✓ delivered to everyone else in the chat, blue ✓✓ read by everyone. "Delivered" is stamped when someone's screen receives the thread's newest message (once per new message, not per poll); "read" comes from the existing last-read markers. Pure logic in `lib/chat/receipts.ts` (unit-tested).
+- **Message info** (on your own messages): who has read it (up to when), who has only received it, who hasn't yet.
+- **"… is typing"** above the composer, reported at most every 3s while you type, shown for 6s, cleared when you send. Never shown to yourself.
+- Both ride on the existing sync poll (`receipts` and `typing` are added to its answer).
+- **Schema (migration `20261130120000_chat_receipts_typing`):** `ChatThreadPresence` (per person per conversation: `deliveredAt`, `typingAt`).
+
+**Tests:** `e2e/chat-features.spec.ts` (6) and `e2e/chat-receipts.spec.ts` (4), two separate browsers each, plus the earlier `chat-live.spec.ts` updated for the new delete dialog. Delivery is proven separately from "read" by polling the sync endpoint as the lawyer without opening the chat. `acceptDialogs` is now idempotent per page. Unit tests: 114.
+
+
 ## Chat step 1: live updates that work on production; pages ~2× faster (2026-11-30)
 
 - **Pages were slow because the server ran in Washington DC and the database is in Frankfurt.** Every query crossed the Atlantic. `vercel.json` now pins functions to `fra1`. Measured live as Admin: Dashboard 1.3s → 0.6s, Cases/Tasks/Calendar 1.2s → 0.5s.

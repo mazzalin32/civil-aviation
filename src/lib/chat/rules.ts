@@ -24,6 +24,23 @@ export function withinEditWindow(createdAt: Date | string, now: Date = new Date(
 export type DeleteCheck = { ok: true } | { ok: false; error: string };
 export type EditCheck = DeleteCheck;
 
+/** A message can be forwarded to at most this many conversations at once. */
+export const MAX_FORWARD_DESTINATIONS = 5;
+
+export type MatterConfidentiality = "NORMAL" | "CONFIDENTIAL" | "HIGHLY_CONFIDENTIAL";
+
+/**
+ * Where a message may be forwarded, by how confidential its source is. Case chats are limited to the
+ * people on that case, so anything forwarded out of one widens its audience — keep it proportionate:
+ * a Normal case's messages go anywhere you can chat; a Confidential case's only to other case chats (never the
+ * organisation-wide department channel); a Highly Confidential case's nowhere. `null` = the department channel itself.
+ */
+export function forwardPolicy(source: MatterConfidentiality | null): { canForward: boolean; toDepartment: boolean; reason: string | null } {
+  if (source === "HIGHLY_CONFIDENTIAL") return { canForward: false, toDepartment: false, reason: "Messages from a highly confidential case can't be forwarded." };
+  if (source === "CONFIDENTIAL") return { canForward: true, toDepartment: false, reason: "Messages from a confidential case can only be forwarded to other case chats." };
+  return { canForward: true, toDepartment: true, reason: null };
+}
+
 /** Characters of the original shown in a reply's quote. */
 export const REPLY_SNIPPET_CHARS = 140;
 

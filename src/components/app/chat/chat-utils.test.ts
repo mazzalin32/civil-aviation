@@ -5,7 +5,7 @@ import { findFirstUnreadId, matchesThreadSearch, messageChanged, newestChange, s
 const msg = (over: Partial<SerializedChatMessage>): SerializedChatMessage => ({
   id: "m", matterId: "x", body: "", createdAt: "2026-11-07T10:00:00.000Z", authorId: "other", authorName: "Other",
   isPinned: false, pinnedAt: null, pinnedById: null, pinnedByName: null, deletedAt: null, editedAt: null, replyTo: null,
-  attachments: [], mentions: [], ...over,
+  attachments: [], mentions: [], forwardedFrom: null, starred: false, reactions: [], ...over,
 });
 
 describe("findFirstUnreadId", () => {

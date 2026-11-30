@@ -5,31 +5,57 @@ import { previewText } from "../mentions";
 import { MESSAGE_PAGE_SIZE, REPLY_SNIPPET_CHARS } from "./rules";
 import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 
-/** The single place a MatterMessage row becomes the shape the chat UIs and the SSE stream use. */
-export const MESSAGE_INCLUDE = {
-  author: { select: { id: true, name: true } },
-  pinnedBy: { select: { id: true, name: true } },
-  attachments: true,
-  mentions: { include: { user: { select: { id: true, name: true } } } },
-  replyTo: { select: { id: true, body: true, deletedAt: true, author: { select: { name: true } } } },
-} as const;
+/** Who is looking: messages are serialized *for* someone (their stars, what they've hidden, what an Admin may still read). */
+export type ChatViewer = { id: string; isAdmin: boolean };
 
-type Row = Awaited<ReturnType<typeof loadRows>>[number];
+/** Reactions grouped by emoji, in the order each emoji first appeared. */
+export function groupReactions(rows: { emoji: string; user: { id: string; name: string } }[]): SerializedChatMessage["reactions"] {
+  const byEmoji = new Map<string, { id: string; name: string }[]>();
+  for (const r of rows) {
+    const users = byEmoji.get(r.emoji) ?? [];
+    users.push({ id: r.user.id, name: r.user.name });
+    byEmoji.set(r.emoji, users);
+  }
+  return [...byEmoji].map(([emoji, users]) => ({ emoji, users }));
+}
 
-function loadRows(where: Prisma.MatterMessageWhereInput, opts: { take?: number; desc?: boolean } = {}) {
+/** The single place a MatterMessage row becomes the shape the chat UIs and the live-sync poll use. */
+export function messageInclude(viewerId: string) {
+  return {
+    author: { select: { id: true, name: true } },
+    pinnedBy: { select: { id: true, name: true } },
+    attachments: true,
+    mentions: { include: { user: { select: { id: true, name: true } } } },
+    replyTo: { select: { id: true, body: true, deletedAt: true, author: { select: { name: true } } } },
+    reactions: { include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
+    userStates: { where: { userId: viewerId }, select: { starred: true } },
+  } satisfies Prisma.MatterMessageInclude;
+}
+
+/** Excludes what this person chose to "delete for me" — it stays for everyone else. */
+export function notHiddenFor(viewerId: string): Prisma.MatterMessageWhereInput {
+  return { NOT: { userStates: { some: { userId: viewerId, hidden: true } } } };
+}
+
+type Row = Prisma.MatterMessageGetPayload<{ include: ReturnType<typeof messageInclude> }>;
+
+function loadRows(where: Prisma.MatterMessageWhereInput, viewer: ChatViewer, opts: { take?: number; desc?: boolean } = {}) {
   return db.matterMessage.findMany({
-    where,
-    include: MESSAGE_INCLUDE,
+    where: { AND: [where, notHiddenFor(viewer.id)] },
+    include: messageInclude(viewer.id),
     orderBy: { createdAt: opts.desc ? "desc" : "asc" },
     take: opts.take,
   });
 }
 
-export function serializeMessage(m: Row): SerializedChatMessage {
+export function serializeMessage(m: Row, viewer: ChatViewer): SerializedChatMessage {
+  // A deleted message keeps its row (the audit trail and Admin oversight need it) but its words are not
+  // sent to anyone else's browser.
+  const reveal = !m.deletedAt || viewer.isAdmin;
   return {
     id: m.id,
     matterId: m.matterId,
-    body: m.body,
+    body: reveal ? m.body : "",
     createdAt: m.createdAt.toISOString(),
     authorId: m.author.id,
     authorName: m.author.name,
@@ -39,6 +65,9 @@ export function serializeMessage(m: Row): SerializedChatMessage {
     pinnedByName: m.pinnedBy?.name ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,
     editedAt: m.editedAt?.toISOString() ?? null,
+    forwardedFrom: m.forwardedFrom,
+    starred: m.userStates[0]?.starred ?? false,
+    reactions: m.deletedAt ? [] : groupReactions(m.reactions),
     replyTo: m.replyTo
       ? {
           id: m.replyTo.id,
@@ -48,16 +77,18 @@ export function serializeMessage(m: Row): SerializedChatMessage {
           deleted: Boolean(m.replyTo.deletedAt),
         }
       : null,
-    attachments: m.attachments.map((att) => ({
-      id: att.id,
-      name: att.name,
-      size: att.size,
-      mimeType: att.mimeType,
-      isLinkedDocument: Boolean(att.documentId),
-      documentId: att.documentId,
-      downloadUrl: `/api/cases/${m.matterId}/chat/attachments/${att.id}/download`,
-    })),
-    mentions: m.mentions.map((men) => ({ userId: men.user.id, userName: men.user.name })),
+    attachments: reveal
+      ? m.attachments.map((att) => ({
+          id: att.id,
+          name: att.name,
+          size: att.size,
+          mimeType: att.mimeType,
+          isLinkedDocument: Boolean(att.documentId),
+          documentId: att.documentId,
+          downloadUrl: `/api/cases/${m.matterId}/chat/attachments/${att.id}/download`,
+        }))
+      : [],
+    mentions: reveal ? m.mentions.map((men) => ({ userId: men.user.id, userName: men.user.name })) : [],
   };
 }
 
@@ -75,9 +106,10 @@ export type MessagePage = {
  * plus every pinned message however old, so the pinned bar is never missing something; a later page
  * is the MESSAGE_PAGE_SIZE messages before the cursor. Clients merge by id, so overlap is harmless.
  */
-export async function loadMessagePage(matterId: string, before?: Date): Promise<MessagePage> {
+export async function loadMessagePage(matterId: string, viewer: ChatViewer, before?: Date): Promise<MessagePage> {
   const windowRows = await loadRows(
     { matterId, ...(before ? { createdAt: { lt: before } } : {}) },
+    viewer,
     { take: MESSAGE_PAGE_SIZE + 1, desc: true },
   );
   const hasMore = windowRows.length > MESSAGE_PAGE_SIZE;
@@ -85,13 +117,13 @@ export async function loadMessagePage(matterId: string, before?: Date): Promise<
 
   let rows = inWindow;
   if (!before) {
-    const pinned = await loadRows({ matterId, isPinned: true, deletedAt: null });
+    const pinned = await loadRows({ matterId, isPinned: true, deletedAt: null }, viewer);
     const have = new Set(inWindow.map((m) => m.id));
     rows = [...pinned.filter((p) => !have.has(p.id)), ...inWindow].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
   return {
-    messages: rows.map(serializeMessage),
+    messages: rows.map((m) => serializeMessage(m, viewer)),
     hasMore,
     cursor: inWindow[0]?.createdAt.toISOString() ?? null,
   };
@@ -101,10 +133,10 @@ export async function loadMessagePage(matterId: string, before?: Date): Promise<
  * The first page, extended with older pages until `messageId` is in it (bounded) — so a notification
  * for an old message can still scroll to it without leaving a gap between it and the newest messages.
  */
-export async function loadMessagePageUntil(matterId: string, messageId: string, maxPages = 20): Promise<MessagePage> {
-  let page = await loadMessagePage(matterId);
+export async function loadMessagePageUntil(matterId: string, messageId: string, viewer: ChatViewer, maxPages = 20): Promise<MessagePage> {
+  let page = await loadMessagePage(matterId, viewer);
   for (let i = 0; i < maxPages && page.hasMore && page.cursor && !page.messages.some((m) => m.id === messageId); i++) {
-    const older = await loadMessagePage(matterId, new Date(page.cursor));
+    const older = await loadMessagePage(matterId, viewer, new Date(page.cursor));
     const seen = new Set(page.messages.map((m) => m.id));
     page = {
       messages: [...older.messages.filter((m) => !seen.has(m.id)), ...page.messages],

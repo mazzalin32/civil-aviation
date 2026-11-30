@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { toast, withToast } from "@/components/ui/toast";
 import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 import type { ThreadApi } from "./thread-api";
@@ -9,6 +9,9 @@ import type { LinkableDocument } from "./attach-document-dialog";
 import { previewText } from "@/lib/mentions";
 import { REPLY_SNIPPET_CHARS } from "@/lib/chat/rules";
 import { serializeMentions } from "./chat-utils";
+
+/** How often "is typing" is reported while you type — comfortably inside the 6s the others show it for. */
+const TYPING_PING_MS = 3000;
 
 type Options = {
   /** Sends the message (case or department); the same thread api the thread hook uses. */
@@ -57,8 +60,15 @@ export function useMessageComposer({ api, mentionUsers, caseDocuments, onPosted 
     setMentionSelectedIndex(0);
   }
 
+  // "…is typing": ping the server while there is text, but only every few seconds (it shows for ~6s).
+  const lastTypingPing = useRef(0);
+
   function handleTextareaChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const value = e.target.value;
+    if (value.trim() && Date.now() - lastTypingPing.current > TYPING_PING_MS) {
+      lastTypingPing.current = Date.now();
+      void api.typing().catch(() => {});
+    }
     const cursorPos = e.target.selectionStart ?? value.length;
     const textBefore = value.slice(0, cursorPos);
     const atMatch = textBefore.match(/@([a-zA-Z0-9_\s]*)$/);

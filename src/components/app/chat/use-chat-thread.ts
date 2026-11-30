@@ -6,7 +6,8 @@ import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussi
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications/links";
 import { findFirstUnreadId, messageChanged, newestChange } from "./chat-utils";
 import type { ThreadApi } from "./thread-api";
-import { useChatSync } from "./use-chat-sync";
+import { receiptStatus, type ReceiptStatus } from "@/lib/chat/receipts";
+import { useChatSync, type Presence } from "./use-chat-sync";
 
 type Options = {
   /** What this thread does on the server (case or department). Must be referentially stable. */
@@ -36,6 +37,9 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
   const [hasMore, setHasMore] = useState(initial.hasMoreEarlier);
   const [cursor, setCursor] = useState(initial.cursor);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SerializedChatMessage | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<SerializedChatMessage | null>(null);
+  const [infoTarget, setInfoTarget] = useState<SerializedChatMessage | null>(null);
 
   // Loading older history prepends messages; that must not yank the view to the bottom.
   const skipAutoScrollRef = useRef(false);
@@ -134,7 +138,18 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
     [currentUserId, markRead],
   );
 
-  useChatSync(api.syncUrl, newestChange(initial.messages), handleSync);
+  // Delivered / read receipts and who is typing, as of the last poll. Compared as text so an unchanged answer re-renders nothing.
+  const [presence, setPresence] = useState<Presence>({ receipts: [], typing: [] });
+  const presenceKeyRef = useRef("");
+  const handlePresence = useCallback((p: Presence) => {
+    const key = JSON.stringify(p);
+    if (key === presenceKeyRef.current) return false;
+    presenceKeyRef.current = key;
+    setPresence(p);
+    return true;
+  }, []);
+
+  useChatSync(api.syncUrl, newestChange(initial.messages), handleSync, handlePresence);
 
   // Scroll to the newest message when one arrives — or, once, to the message a notification linked to.
   useEffect(() => {
@@ -188,7 +203,16 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
 
   async function togglePin(messageId: string, isPinned: boolean) {
     if (!api.pin) return; // pinning is for case threads only
-    await withToast(api.pin(messageId, isPinned), "Pin updated");
+    const res = await withToast(api.pin(messageId, isPinned), "Pin updated");
+    if (res?.error) return;
+    // Show it at once; everyone else gets it on their next poll.
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId
+          ? { ...m, isPinned, pinnedAt: isPinned ? new Date().toISOString() : null, pinnedById: isPinned ? currentUserId : null, pinnedByName: null }
+          : m,
+      ),
+    );
   }
 
   /** Saves an edit; resolves true on success so the editor can close. */
@@ -198,9 +222,36 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
     return Boolean(res?.data);
   }
 
+  /** "Delete for everyone": a soft delete that leaves a "This message was deleted" placeholder for all. */
   async function deleteMessage(messageId: string) {
-    if (!window.confirm("Delete this message? It will be hidden from the thread.")) return;
-    await withToast(api.remove(messageId), "Message deleted");
+    const res = await withToast(api.remove(messageId), "Message deleted");
+    if (res?.error) return;
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, deletedAt: new Date().toISOString(), reactions: [], isPinned: false } : m)));
+  }
+
+  /** "Delete for me": gone from your view only. */
+  async function hideForMe(messageId: string) {
+    const res = await withToast(api.hide(messageId), "Message removed for you");
+    if (res?.error) return;
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+  }
+
+  /** Adds your reaction, or takes it back; the server answers with the message's reactions as they now stand. */
+  async function toggleReaction(messageId: string, emoji: string) {
+    const res = await api.react(messageId, emoji);
+    if (res.error || !res.data) return void toast.error(res.error ?? "Couldn't save your reaction.");
+    const reactions = res.data.reactions;
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, reactions } : m)));
+  }
+
+  /** Stars or un-stars a message for you; shown at once and put back if the server refuses. */
+  async function toggleStar(messageId: string, starred: boolean) {
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, starred } : m)));
+    const res = await api.star(messageId, starred).catch(() => ({ error: "Couldn't update the star." }));
+    if (res.error) {
+      toast.error(res.error);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, starred: !starred } : m)));
+    }
   }
 
   return {
@@ -212,7 +263,23 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
     highlightedId,
     togglePin,
     deleteMessage,
+    hideForMe,
+    toggleReaction,
+    toggleStar,
     editMessage,
     firstUnreadId,
+    /** The message whose delete / forward dialog is open (set by the row's toolbar). */
+    deleteTarget,
+    setDeleteTarget,
+    forwardTarget,
+    setForwardTarget,
+    /** The message whose "Message info" (who has received / read it) is open. */
+    infoTarget,
+    setInfoTarget,
+    receipts: presence.receipts,
+    /** Names of the people typing right now. */
+    typingNames: presence.typing.map((t) => t.name),
+    /** The ticks for one of your own messages. */
+    statusFor: (m: SerializedChatMessage): ReceiptStatus => receiptStatus(m.createdAt, presence.receipts),
   };
 }

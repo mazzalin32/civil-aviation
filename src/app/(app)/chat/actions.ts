@@ -22,6 +22,8 @@ export type CaseChatData = {
   /** Who can be @mentioned: the people who can open this chat (assigned lawyers + org Admins). */
   mentionable: Mentionable[];
   canPin: boolean;
+  /** The case's confidentiality — decides where its messages may be forwarded (see forwardPolicy). */
+  confidentiality: "NORMAL" | "CONFIDENTIAL" | "HIGHLY_CONFIDENTIAL";
   /** Closed matter: nobody can post, pin or delete. */
   readOnly: boolean;
   isAdmin: boolean;
@@ -46,6 +48,7 @@ export async function getCaseChatData(
     return { error: "You are not assigned to this case." };
   }
 
+  const viewer = { id: user.id, isAdmin: user.role === "ADMIN" };
   const [matter, page, rawDocuments, mentionable, lastReadAt] = await Promise.all([
     db.matter.findUnique({
       where: { id: matterId },
@@ -56,7 +59,7 @@ export async function getCaseChatData(
         },
       },
     }),
-    ensureMessageId ? loadMessagePageUntil(matterId, ensureMessageId) : loadMessagePage(matterId),
+    ensureMessageId ? loadMessagePageUntil(matterId, ensureMessageId, viewer) : loadMessagePage(matterId, viewer),
     db.document.findMany({
       where: { matterId, deletedAt: null },
       include: {
@@ -94,6 +97,7 @@ export async function getCaseChatData(
       team,
       mentionable,
       canPin,
+      confidentiality: matter.confidentiality,
       readOnly: isMatterChatReadOnly(matter.status),
       isAdmin: user.role === "ADMIN",
       lastReadAt: lastReadAt.toISOString(),

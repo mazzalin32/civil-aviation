@@ -2,10 +2,14 @@
 
 import { Fragment, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, Search, Video } from "lucide-react";
+import { ExternalLink, Search, Star, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AttachDocumentDialog, type LinkableDocument } from "@/components/app/chat/attach-document-dialog";
-import { matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
+import { flashMessage, matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
+import { StarredDrawer } from "@/components/app/chat/starred-drawer";
+import { TypingIndicator } from "@/components/app/chat/typing-indicator";
+import { ThreadDialogs } from "@/components/app/chat/thread-dialogs";
+import { forwardPolicy, type MatterConfidentiality } from "@/lib/chat/rules";
 import { ThreadSearchBar } from "@/components/app/chat/thread-search-bar";
 import { LoadEarlierButton, NewMessagesDivider, ReadOnlyNotice } from "@/components/app/chat/thread-notices";
 import { useChatThread } from "@/components/app/chat/use-chat-thread";
@@ -29,6 +33,7 @@ export function DiscussionTab({
   mentionable,
   caseDocuments,
   canPin,
+  confidentiality,
   readOnly,
   isAdmin,
   hasMoreEarlier,
@@ -43,6 +48,8 @@ export function DiscussionTab({
   mentionable: { id: string; name: string }[];
   caseDocuments: LinkableDocument[];
   canPin: boolean;
+  /** The case's confidentiality — decides where its messages may be forwarded. */
+  confidentiality: MatterConfidentiality;
   /** Closed matter: no posting, pinning or deleting. */
   readOnly: boolean;
   isAdmin: boolean;
@@ -63,10 +70,16 @@ export function DiscussionTab({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
+  const [showStarred, setShowStarred] = useState(false);
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [callOpen, setCallOpen] = useState(false);
 
-  const visibleMessages = thread.messages.filter((m) => !m.deletedAt && matchesThreadSearch(m, searchQuery));
+  const active = thread.messages.filter((m) => !m.deletedAt);
+  const matches = active.filter((m) => matchesThreadSearch(m, searchQuery));
+  const starred = active.filter((m) => m.starred);
+  // Deleted messages stay as "This message was deleted" placeholders, except while searching.
+  const visibleMessages = searchQuery ? matches : thread.messages;
+  const canForward = forwardPolicy(confidentiality).canForward;
 
   return (
     <div className="grid gap-3">
@@ -74,6 +87,10 @@ export function DiscussionTab({
         <Button variant="ghost" size="sm" onClick={() => setShowSearch((v) => !v)}>
           <Search className="size-4" />
           {showSearch ? "Close search" : "Search messages"}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => setShowStarred((v) => !v)}>
+          <Star className={`size-4 ${starred.length > 0 ? "fill-current text-warning" : ""}`} />
+          Starred{starred.length > 0 ? ` (${starred.length})` : ""}
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setCallOpen(true)}>
           <Video className="size-4" />
@@ -92,12 +109,16 @@ export function DiscussionTab({
           variant="tab"
           query={searchQuery}
           onQueryChange={setSearchQuery}
-          matchCount={searchQuery ? visibleMessages.length : 0}
+          matchCount={searchQuery ? matches.length : 0}
           onClose={() => {
             setSearchQuery("");
             setShowSearch(false);
           }}
         />
+      )}
+
+      {showStarred && (
+        <StarredDrawer starred={starred} onUnstar={(id) => thread.toggleStar(id, false)} onJump={(id) => flashMessage(id)} onClose={() => setShowStarred(false)} />
       )}
 
       <PinnedBanner messages={thread.messages} onUnpin={(id) => thread.togglePin(id, false)} canPin={canPin && !readOnly} />
@@ -123,14 +144,21 @@ export function DiscussionTab({
                 )}
                 <TabMessageBubble
                   message={m}
+                  currentUserId={currentUserId}
                   mine={m.authorId === currentUserId}
                   canPin={canPin}
+                  canForward={canForward}
                   readOnly={readOnly}
                   isAdmin={isAdmin}
                   onPin={thread.togglePin}
-                  onDelete={thread.deleteMessage}
+                  onDelete={thread.setDeleteTarget}
                   onReply={composer.startReply}
                   onEdit={thread.editMessage}
+                  onReact={thread.toggleReaction}
+                  onStar={thread.toggleStar}
+                  onForward={thread.setForwardTarget}
+                  onInfo={thread.setInfoTarget}
+                  receiptStatus={m.authorId === currentUserId ? thread.statusFor(m) : null}
                   onPreview={setPreviewFile}
                 />
               </Fragment>
@@ -143,7 +171,10 @@ export function DiscussionTab({
       {readOnly ? (
         <ReadOnlyNotice className="rounded-card border border-border p-4 text-[13px]" />
       ) : (
-        <TabComposer composer={composer} />
+        <div className="grid gap-1">
+          <TypingIndicator names={thread.typingNames} />
+          <TabComposer composer={composer} />
+        </div>
       )}
 
       {composer.showAttachDialog && (
@@ -155,6 +186,7 @@ export function DiscussionTab({
         />
       )}
 
+      <ThreadDialogs thread={thread} api={api} currentUserId={currentUserId} isAdmin={isAdmin} readOnly={readOnly} />
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
       <VideoCallPanel matterId={matterId} open={callOpen} onClose={() => setCallOpen(false)} />
     </div>

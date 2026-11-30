@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, Search } from "lucide-react";
-import { groupMessagesByDay, matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
+import { Building2, Search, Star } from "lucide-react";
+import { flashMessage, groupMessagesByDay, matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
+import { StarredDrawer } from "@/components/app/chat/starred-drawer";
+import { TypingIndicator } from "@/components/app/chat/typing-indicator";
+import { ThreadDialogs } from "@/components/app/chat/thread-dialogs";
 import { ThreadSearchBar } from "@/components/app/chat/thread-search-bar";
 import { departmentThreadApi } from "@/components/app/chat/thread-api";
 import { useChatThread } from "@/components/app/chat/use-chat-thread";
@@ -18,10 +21,16 @@ export function DepartmentHeader({
   memberCount,
   showSearch = false,
   onToggleSearch,
+  starredCount = 0,
+  showStarred = false,
+  onToggleStarred,
 }: {
   memberCount?: number;
   showSearch?: boolean;
   onToggleSearch?: () => void;
+  starredCount?: number;
+  showStarred?: boolean;
+  onToggleStarred?: () => void;
 }) {
   return (
     <div className="flex h-14 items-center justify-between border-b border-border/60 px-5 bg-surface shrink-0">
@@ -36,6 +45,19 @@ export function DepartmentHeader({
           </p>
         </div>
       </div>
+      <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={onToggleStarred}
+        className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs transition-colors ${
+          showStarred ? "bg-surface-muted text-text font-medium" : "text-text-muted hover:bg-surface-muted hover:text-text"
+        }`}
+        title="Starred messages"
+      >
+        <Star className={`size-3.5 ${starredCount > 0 ? "fill-current text-warning" : ""}`} />
+        <span>Starred</span>
+        {starredCount > 0 && <span className="rounded-full bg-warning/20 px-1.5 py-0.2 text-[10px] font-semibold text-warning">{starredCount}</span>}
+      </button>
       <button
         type="button"
         onClick={onToggleSearch}
@@ -46,6 +68,7 @@ export function DepartmentHeader({
       >
         <Search className="size-3.5" />
       </button>
+      </div>
     </div>
   );
 }
@@ -74,10 +97,14 @@ export function DepartmentThread({
   const composer = useMessageComposer({ api, mentionUsers: toMentionUsers(data.members, []), caseDocuments: [], onPosted: thread.addMessage });
 
   const [showSearch, setShowSearch] = useState(false);
+  const [showStarred, setShowStarred] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   const active = thread.messages.filter((m) => !m.deletedAt);
-  const displayed = active.filter((m) => matchesThreadSearch(m, searchQuery));
+  const starred = active.filter((m) => m.starred);
+  const matches = active.filter((m) => matchesThreadSearch(m, searchQuery));
+  // Deleted messages stay as "This message was deleted" placeholders, except while searching.
+  const displayed = searchQuery ? matches : thread.messages;
   const groups = groupMessagesByDay(displayed);
 
   // Keep the conversation list's preview line in step with what the thread actually shows.
@@ -88,18 +115,35 @@ export function DepartmentThread({
 
   return (
     <>
-      <DepartmentHeader memberCount={data.members.length} showSearch={showSearch} onToggleSearch={() => setShowSearch(!showSearch)} />
+      <DepartmentHeader
+        memberCount={data.members.length}
+        showSearch={showSearch}
+        onToggleSearch={() => setShowSearch(!showSearch)}
+        starredCount={starred.length}
+        showStarred={showStarred}
+        onToggleStarred={() => setShowStarred(!showStarred)}
+      />
 
       {showSearch && (
         <ThreadSearchBar
           variant="hub"
           query={searchQuery}
           onQueryChange={setSearchQuery}
-          matchCount={displayed.length}
+          matchCount={matches.length}
           onClose={() => {
             setSearchQuery("");
             setShowSearch(false);
           }}
+        />
+      )}
+
+      {showStarred && (
+        <StarredDrawer
+          starred={starred}
+          onUnstar={(id) => thread.toggleStar(id, false)}
+          onJump={(id) => flashMessage(id)}
+          onClose={() => setShowStarred(false)}
+          className="rounded-none border-x-0 border-t-0"
         />
       )}
 
@@ -120,22 +164,31 @@ export function DepartmentThread({
         renderMessage={(m) => (
           <HubMessageRow
             message={m}
+            currentUserId={currentUserId}
             isMine={m.authorId === currentUserId}
             assignmentRole={null}
             highlighted={m.id === thread.highlightedId}
             canPin={false}
+            canForward
             readOnly={false}
             isAdmin={data.isAdmin}
             onPin={thread.togglePin}
-            onDelete={thread.deleteMessage}
+            onDelete={thread.setDeleteTarget}
             onReply={composer.startReply}
             onEdit={thread.editMessage}
+            onReact={thread.toggleReaction}
+            onStar={thread.toggleStar}
+            onForward={thread.setForwardTarget}
+            onInfo={thread.setInfoTarget}
+            receiptStatus={m.authorId === currentUserId ? thread.statusFor(m) : null}
             onPreview={() => {}}
           />
         )}
       />
 
+      <TypingIndicator names={thread.typingNames} className="shrink-0 px-5" />
       <HubComposer composer={composer} placeholder="Write to everyone in the department..." allowAttachments={false} />
+      <ThreadDialogs thread={thread} api={api} currentUserId={currentUserId} isAdmin={data.isAdmin} readOnly={false} />
     </>
   );
 }

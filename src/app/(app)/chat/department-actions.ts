@@ -11,7 +11,7 @@ import { extractMentionIds, previewText } from "@/lib/mentions";
 import { chatDepartmentUrl } from "@/lib/notifications/links";
 import { checkCanDeleteMessage, checkCanEditMessage } from "@/lib/chat/rules";
 import {
-  GROUP_MESSAGE_INCLUDE,
+  groupMessageInclude,
   getDepartmentLastReadAt,
   getDepartmentMembers,
   loadGroupPage,
@@ -19,6 +19,7 @@ import {
   serializeGroupMessage,
 } from "@/lib/chat/department";
 import { notifyDepartmentActivity } from "@/lib/chat/notify-department";
+import { clearTyping, departmentThreadKey } from "@/lib/chat/presence";
 import type { Mentionable, MessagePage } from "@/lib/chat/messages";
 import type { ActionResult, SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 
@@ -49,7 +50,7 @@ async function requireMember() {
 export async function getDepartmentChatData(): Promise<{ error?: string; data?: DepartmentChatData }> {
   const { user, organizationId } = await requireMember();
   const [page, members, lastReadAt] = await Promise.all([
-    loadGroupPage(organizationId),
+    loadGroupPage(organizationId, { id: user.id, isAdmin: user.role === "ADMIN" }),
     getDepartmentMembers(organizationId),
     getDepartmentLastReadAt(user),
   ]);
@@ -83,7 +84,7 @@ export async function postDepartmentMessage(raw: unknown): Promise<ActionResult<
 
   const created = await db.groupMessage.create({
     data: { organizationId, authorId: user.id, body, replyToId: replyTarget?.id ?? null },
-    include: GROUP_MESSAGE_INCLUDE,
+    include: groupMessageInclude(user.id),
   });
 
   await writeAudit({
@@ -101,7 +102,9 @@ export async function postDepartmentMessage(raw: unknown): Promise<ActionResult<
     replyToAuthorId: replyTarget?.authorId ?? null,
   });
 
-  const serialized = serializeGroupMessage(created);
+  await clearTyping(user.id, departmentThreadKey(organizationId)); // sending ends "is typing…"
+
+  const serialized = serializeGroupMessage(created, { id: user.id, isAdmin: user.role === "ADMIN" });
   revalidatePath("/chat");
   return { data: serialized };
 }
@@ -129,7 +132,7 @@ export async function editDepartmentMessage(raw: unknown): Promise<ActionResult<
   const updated = await db.groupMessage.update({
     where: { id: messageId },
     data: { body, editedAt: new Date() },
-    include: GROUP_MESSAGE_INCLUDE,
+    include: groupMessageInclude(user.id),
   });
 
   await writeAudit({ userId: user.id, action: "groupMessage.edit", entity: "GroupMessage", entityId: messageId, before: { body: message.body }, after: { body } });
@@ -145,7 +148,7 @@ export async function editDepartmentMessage(raw: unknown): Promise<ActionResult<
     });
   }
 
-  const serialized = serializeGroupMessage(updated);
+  const serialized = serializeGroupMessage(updated, { id: user.id, isAdmin: user.role === "ADMIN" });
   revalidatePath("/chat");
   return { data: serialized };
 }
@@ -178,8 +181,8 @@ export async function deleteDepartmentMessage(raw: unknown): Promise<ActionResul
 export async function loadEarlierDepartmentMessages(raw: unknown): Promise<ActionResult<MessagePage>> {
   const parsed = earlierSchema.safeParse(raw);
   if (!parsed.success) return { error: "Invalid request." };
-  const { organizationId } = await requireMember();
-  return { data: await loadGroupPage(organizationId, new Date(parsed.data.before)) };
+  const { user, organizationId } = await requireMember();
+  return { data: await loadGroupPage(organizationId, { id: user.id, isAdmin: user.role === "ADMIN" }, new Date(parsed.data.before)) };
 }
 
 /** Marks the channel read for the signed-in user (clears its unread count and mention/reply bell entries). */

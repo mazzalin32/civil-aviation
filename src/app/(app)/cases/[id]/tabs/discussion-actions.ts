@@ -8,8 +8,9 @@ import { notify } from "@/lib/notify";
 import { extractMentionIds, previewText } from "@/lib/mentions";
 import { CLOSED_CHAT_MESSAGE, checkCanDeleteMessage, checkCanEditMessage, isMatterChatReadOnly } from "@/lib/chat/rules";
 import { notifyThreadActivity } from "@/lib/chat/notify-message";
+import { caseThreadKey, clearTyping } from "@/lib/chat/presence";
 import { markThreadRead } from "@/lib/chat/unread";
-import { MESSAGE_INCLUDE, getMentionableUsers, loadMessagePage, serializeMessage, type MessagePage } from "@/lib/chat/messages";
+import { messageInclude, getMentionableUsers, loadMessagePage, serializeMessage, type MessagePage } from "@/lib/chat/messages";
 import { chatMessageUrl } from "@/lib/notifications/links";
 import { encryptFile, sha256Hex } from "@/lib/documents/encryption";
 import { putObject } from "@/lib/documents/storage";
@@ -53,6 +54,12 @@ export type SerializedChatMessage = {
   deletedAt: string | null;
   /** Set when the author changed the text after posting. */
   editedAt: string | null;
+  /** Where this was forwarded from ("UCAA/LIT/2026/0004" or "Department chat"), if it was. */
+  forwardedFrom: string | null;
+  /** Starred by the person looking (private to them). */
+  starred: boolean;
+  /** Emoji reactions, grouped by emoji, with who gave each. */
+  reactions: { emoji: string; users: { id: string; name: string }[] }[];
   /** The message this one replies to, with a short quote (empty if the original was deleted). */
   replyTo: { id: string; authorName: string; snippet: string; deleted: boolean } | null;
   attachments: SerializedChatAttachment[];
@@ -260,9 +267,13 @@ export async function postCaseMessage(formData: FormData): Promise<ActionResult<
     participantIds: mentionable.map((u) => u.id),
   });
 
+  await clearTyping(user.id, caseThreadKey(matterId)); // sending ends "is typing…"
+
   // Everyone else's open thread picks this up on its next sync poll (lib/chat/sync.ts); the sender gets it here.
+  const viewer = { id: user.id, isAdmin: user.role === "ADMIN" };
   const serialized = serializeMessage(
-    await db.matterMessage.findUniqueOrThrow({ where: { id: result.id }, include: MESSAGE_INCLUDE }),
+    await db.matterMessage.findUniqueOrThrow({ where: { id: result.id }, include: messageInclude(user.id) }),
+    viewer,
   );
 
   revalidatePath(`/cases/${matterId}`);
@@ -414,7 +425,10 @@ export async function editCaseMessage(raw: unknown): Promise<ActionResult<Serial
     });
   }
 
-  const serialized = serializeMessage(await db.matterMessage.findUniqueOrThrow({ where: { id: messageId }, include: MESSAGE_INCLUDE }));
+  const serialized = serializeMessage(
+    await db.matterMessage.findUniqueOrThrow({ where: { id: messageId }, include: messageInclude(user.id) }),
+    { id: user.id, isAdmin: user.role === "ADMIN" },
+  );
 
   revalidatePath(`/cases/${matterId}`);
   revalidatePath("/chat");
@@ -435,6 +449,6 @@ export async function loadEarlierCaseMessages(raw: unknown): Promise<ActionResul
   const parsed = loadEarlierSchema.safeParse(raw);
   if (!parsed.success) return { error: "Invalid request." };
   const { matterId, before } = parsed.data;
-  await requireMatterChatAccess(matterId);
-  return { data: await loadMessagePage(matterId, new Date(before)) };
+  const user = await requireMatterChatAccess(matterId);
+  return { data: await loadMessagePage(matterId, { id: user.id, isAdmin: user.role === "ADMIN" }, new Date(before)) };
 }

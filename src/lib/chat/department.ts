@@ -4,7 +4,7 @@ import { db } from "../db";
 import { extractMentions, previewText } from "../mentions";
 import { departmentChannel } from "./channels";
 import { MESSAGE_PAGE_SIZE, REPLY_SNIPPET_CHARS } from "./rules";
-import type { MessagePage, Mentionable } from "./messages";
+import { groupReactions, type ChatViewer, type MessagePage, type Mentionable } from "./messages";
 import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 
 /**
@@ -13,18 +13,28 @@ import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussi
  * nobody outside it can see it. It reuses the case chat's message shape so the same UI renders both.
  */
 
-export const GROUP_MESSAGE_INCLUDE = {
-  author: { select: { id: true, name: true } },
-  replyTo: { select: { id: true, body: true, deletedAt: true, author: { select: { name: true } } } },
-} as const;
+export function groupMessageInclude(viewerId: string) {
+  return {
+    author: { select: { id: true, name: true } },
+    replyTo: { select: { id: true, body: true, deletedAt: true, author: { select: { name: true } } } },
+    reactions: { include: { user: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } },
+    userStates: { where: { userId: viewerId }, select: { starred: true } },
+  } satisfies Prisma.GroupMessageInclude;
+}
 
-type Row = Prisma.GroupMessageGetPayload<{ include: typeof GROUP_MESSAGE_INCLUDE }>;
+/** Excludes what this person chose to "delete for me" — it stays for everyone else. */
+export function groupNotHiddenFor(viewerId: string): Prisma.GroupMessageWhereInput {
+  return { NOT: { userStates: { some: { userId: viewerId, hidden: true } } } };
+}
 
-export function serializeGroupMessage(m: Row): SerializedChatMessage {
+type Row = Prisma.GroupMessageGetPayload<{ include: ReturnType<typeof groupMessageInclude> }>;
+
+export function serializeGroupMessage(m: Row, viewer: ChatViewer): SerializedChatMessage {
+  const reveal = !m.deletedAt || viewer.isAdmin; // deleted words go only to Admins (see serializeMessage)
   return {
     id: m.id,
     matterId: departmentChannel(m.organizationId), // the channel key; there is no matter
-    body: m.body,
+    body: reveal ? m.body : "",
     createdAt: m.createdAt.toISOString(),
     authorId: m.author.id,
     authorName: m.author.name,
@@ -34,6 +44,9 @@ export function serializeGroupMessage(m: Row): SerializedChatMessage {
     pinnedByName: null,
     deletedAt: m.deletedAt?.toISOString() ?? null,
     editedAt: m.editedAt?.toISOString() ?? null,
+    forwardedFrom: m.forwardedFrom,
+    starred: m.userStates[0]?.starred ?? false,
+    reactions: m.deletedAt ? [] : groupReactions(m.reactions),
     replyTo: m.replyTo
       ? {
           id: m.replyTo.id,
@@ -44,22 +57,22 @@ export function serializeGroupMessage(m: Row): SerializedChatMessage {
       : null,
     attachments: [], // no file attachments in the department channel yet
     // Mentions live in the text itself (no separate table), so they are read back from it.
-    mentions: extractMentions(m.body).map((x) => ({ userId: x.id, userName: x.name })),
+    mentions: reveal ? extractMentions(m.body).map((x) => ({ userId: x.id, userName: x.name })) : [],
   };
 }
 
 /** One page of the channel; same paging rules as a case thread (latest 50, older on request). */
-export async function loadGroupPage(organizationId: string, before?: Date): Promise<MessagePage> {
+export async function loadGroupPage(organizationId: string, viewer: ChatViewer, before?: Date): Promise<MessagePage> {
   const rows = await db.groupMessage.findMany({
-    where: { organizationId, ...(before ? { createdAt: { lt: before } } : {}) },
-    include: GROUP_MESSAGE_INCLUDE,
+    where: { AND: [{ organizationId, ...(before ? { createdAt: { lt: before } } : {}) }, groupNotHiddenFor(viewer.id)] },
+    include: groupMessageInclude(viewer.id),
     orderBy: { createdAt: "desc" },
     take: MESSAGE_PAGE_SIZE + 1,
   });
   const hasMore = rows.length > MESSAGE_PAGE_SIZE;
   const window = rows.slice(0, MESSAGE_PAGE_SIZE).reverse();
   return {
-    messages: window.map(serializeGroupMessage),
+    messages: window.map((m) => serializeGroupMessage(m, viewer)),
     hasMore,
     cursor: window[0]?.createdAt.toISOString() ?? null,
   };

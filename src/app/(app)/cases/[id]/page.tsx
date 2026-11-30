@@ -104,7 +104,7 @@ export default async function CasePage({
       : Promise.resolve([]),
     db.document.count({ where: { matterId: id, deletedAt: null } }),
     tab === "documents" ? db.documentFolder.findMany({ where: { isActive: true }, orderBy: { order: "asc" } }) : Promise.resolve([] as { id: string; name: string }[]),
-    tab === "discussion" ? loadMessagePage(id) : Promise.resolve(null),
+    tab === "discussion" ? loadMessagePage(id, { id: me.id, isAdmin }) : Promise.resolve(null),
     db.matterMessage.count({ where: { matterId: id, deletedAt: null } }),
     db.matterMessage.findFirst({ where: { matterId: id, isPinned: true, deletedAt: null }, orderBy: { pinnedAt: "desc" }, include: { author: { select: { id: true, name: true } } } }),
   ]);
@@ -457,6 +457,7 @@ export default async function CasePage({
           matterId={matter.id}
           currentUserId={me.id}
           canPin={canEdit}
+          confidentiality={matter.confidentiality}
           team={team}
           mentionable={mentionable}
           readOnly={isMatterChatReadOnly(matter.status)}

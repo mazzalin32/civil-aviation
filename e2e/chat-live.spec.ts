@@ -76,6 +76,7 @@ test.describe.serial("live chat: changes reach other people's screens without a 
       // Delete
       await bubble(a, edited).hover();
       await bubble(a, edited).getByTitle("Delete message").click();
+      await a.getByRole("dialog", { name: "Delete message" }).getByRole("button", { name: "Delete for everyone" }).click();
       await expect(b.getByText(edited)).toHaveCount(0, WAIT);
       await expect(b.getByText(/Pinned \(1\)/)).toHaveCount(0);
 

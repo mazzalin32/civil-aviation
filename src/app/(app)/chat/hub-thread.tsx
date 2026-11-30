@@ -2,8 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AttachDocumentDialog } from "@/components/app/chat/attach-document-dialog";
-import { groupMessagesByDay, matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
+import { flashMessage, groupMessagesByDay, matchesThreadSearch, toMentionUsers } from "@/components/app/chat/chat-utils";
 import { ThreadSearchBar } from "@/components/app/chat/thread-search-bar";
+import { StarredDrawer } from "@/components/app/chat/starred-drawer";
+import { TypingIndicator } from "@/components/app/chat/typing-indicator";
+import { ThreadDialogs } from "@/components/app/chat/thread-dialogs";
+import { forwardPolicy } from "@/lib/chat/rules";
 import { ReadOnlyNotice } from "@/components/app/chat/thread-notices";
 import { useChatThread } from "@/components/app/chat/use-chat-thread";
 import { caseThreadApi } from "@/components/app/chat/thread-api";
@@ -62,13 +66,18 @@ export function HubThread({
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showPinned, setShowPinned] = useState(false);
+  const [showStarred, setShowStarred] = useState(false);
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
   const [callOpen, setCallOpen] = useState(false);
 
   const active = thread.messages.filter((m) => !m.deletedAt);
   const pinned = active.filter((m) => m.isPinned);
-  const displayed = active.filter((m) => matchesThreadSearch(m, searchQuery));
+  const starred = active.filter((m) => m.starred);
+  const matches = active.filter((m) => matchesThreadSearch(m, searchQuery));
+  // Deleted messages stay as "This message was deleted" placeholders, except while searching.
+  const displayed = searchQuery ? matches : thread.messages;
   const groups = groupMessagesByDay(displayed);
+  const canForward = forwardPolicy(chatData.confidentiality).canForward;
 
   // Keep the conversation list's preview line in step with what the thread actually shows.
   const latest = active.length > 0 ? active[active.length - 1] : null;
@@ -83,6 +92,9 @@ export function HubThread({
         pinnedCount={pinned.length}
         showPinned={showPinned}
         onTogglePinned={() => setShowPinned(!showPinned)}
+        starredCount={starred.length}
+        showStarred={showStarred}
+        onToggleStarred={() => setShowStarred(!showStarred)}
         showSearch={showSearch}
         onToggleSearch={() => setShowSearch(!showSearch)}
         onCall={() => setCallOpen(true)}
@@ -93,7 +105,7 @@ export function HubThread({
           variant="hub"
           query={searchQuery}
           onQueryChange={setSearchQuery}
-          matchCount={displayed.length}
+          matchCount={matches.length}
           onClose={() => {
             setSearchQuery("");
             setShowSearch(false);
@@ -107,6 +119,16 @@ export function HubThread({
           canUnpin={chatData.canPin}
           onUnpin={(id) => thread.togglePin(id, false)}
           onClose={() => setShowPinned(false)}
+        />
+      )}
+
+      {showStarred && (
+        <StarredDrawer
+          starred={starred}
+          onUnstar={(id) => thread.toggleStar(id, false)}
+          onJump={(id) => flashMessage(id)}
+          onClose={() => setShowStarred(false)}
+          className="rounded-none border-x-0 border-t-0"
         />
       )}
 
@@ -131,16 +153,23 @@ export function HubThread({
         renderMessage={(m) => (
           <HubMessageRow
             message={m}
+            currentUserId={currentUserId}
             isMine={m.authorId === currentUserId}
             assignmentRole={chatData.team.find((t) => t.id === m.authorId)?.role ?? null}
             highlighted={m.id === thread.highlightedId}
             canPin={chatData.canPin}
+            canForward={canForward}
             readOnly={chatData.readOnly}
             isAdmin={chatData.isAdmin}
             onPin={thread.togglePin}
-            onDelete={thread.deleteMessage}
+            onDelete={thread.setDeleteTarget}
             onReply={composer.startReply}
             onEdit={thread.editMessage}
+            onReact={thread.toggleReaction}
+            onStar={thread.toggleStar}
+            onForward={thread.setForwardTarget}
+            onInfo={thread.setInfoTarget}
+            receiptStatus={m.authorId === currentUserId ? thread.statusFor(m) : null}
             onPreview={setPreviewFile}
           />
         )}
@@ -149,7 +178,10 @@ export function HubThread({
       {chatData.readOnly ? (
         <ReadOnlyNotice className="shrink-0 border-t border-border/60 p-4 text-xs" />
       ) : (
-        <HubComposer composer={composer} placeholder={`Write a message to ${selectedCase.reference} team...`} />
+        <>
+          <TypingIndicator names={thread.typingNames} className="shrink-0 px-5" />
+          <HubComposer composer={composer} placeholder={`Write a message to ${selectedCase.reference} team...`} />
+        </>
       )}
 
       {composer.showAttachDialog && (
@@ -161,6 +193,7 @@ export function HubThread({
         />
       )}
 
+      <ThreadDialogs thread={thread} api={api} currentUserId={currentUserId} isAdmin={chatData.isAdmin} readOnly={chatData.readOnly} />
       <FilePreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />
       <VideoCallPanel matterId={selectedCase.id} open={callOpen} onClose={() => setCallOpen(false)} />
     </>
