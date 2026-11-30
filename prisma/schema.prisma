@@ -872,6 +872,7 @@ model MatterMessage {
 
   @@index([matterId, createdAt])
   @@index([matterId, isPinned])
+  @@index([matterId, updatedAt]) // the live-sync poll: "what changed in this thread since…"
   @@index([replyToId])
 }
 
@@ -1180,8 +1181,11 @@ model GroupMessage {
   deletedBy   User?          @relation("GroupMessageDeletedBy", fields: [deletedById], references: [id])
 
   createdAt DateTime @default(now())
+  // Bumped on edit and delete, so the live-sync poll can ask "what changed since…" (as MatterMessage does).
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@index([organizationId, createdAt])
+  @@index([organizationId, updatedAt])
   @@index([replyToId])
 }
 

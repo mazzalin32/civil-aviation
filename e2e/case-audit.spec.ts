@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { ACCOUNTS, acceptDialogs, cleanupE2E, login, pickOption, seen, selectedText, trackPageErrors } from "./helpers";
+import { ACCOUNTS, acceptDialogs, addLawyer, cleanupE2E, login, pickOption, resetPassword, seen, selectedText, signInAs, trackPageErrors } from "./helpers";
 import { tinyPdf } from "./pdf";
 
 /**
@@ -92,35 +92,6 @@ test.describe.serial("case audit: every field, stored, shown, edited, and access
 
   async function asAdmin(page: Page) {
     await login(page, ACCOUNTS.admin.email, ACCOUNTS.admin.password);
-  }
-
-  async function addLawyer(page: Page, who: { name: string; email: string }) {
-    await page.goto("/users");
-    await page.getByRole("button", { name: "Add lawyer" }).first().click();
-    const dialog = page.getByRole("dialog", { name: "Add lawyer" });
-    await dialog.locator("#lw-name").fill(who.name);
-    await dialog.locator("#lw-email").fill(who.email);
-    await dialog.getByRole("button", { name: /Add & send invite/ }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.getByRole("cell", { name: new RegExp(who.name) }).first()).toBeVisible();
-  }
-
-  async function resetPassword(page: Page, who: { name: string; temp: string }) {
-    await page.goto("/superadmin/people");
-    await page.getByRole("button", { name: `Reset ${who.name}'s password` }).click();
-    const dialog = page.getByRole("dialog", { name: `Reset ${who.name}'s password` });
-    await dialog.getByLabel("New password").fill(who.temp);
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await expect(dialog).toBeHidden();
-  }
-
-  async function signInAs(page: Page, who: { email: string; temp: string; password: string }) {
-    // First sign-in goes through the forced change; afterwards the real password works directly.
-    try {
-      who.password = await login(page, who.email, who.password);
-    } catch {
-      who.password = await login(page, who.email, who.temp, who.password);
-    }
   }
 
   test("setup: Admin adds three lawyers; Superadmin sets passwords for two", async ({ page }) => {

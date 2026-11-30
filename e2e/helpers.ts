@@ -102,6 +102,68 @@ export function fieldByName(scope: Page | Locator, name: string) {
   return scope.locator(`select[name="${name}"], div:has(> input[type="hidden"][name="${name}"]) > button`).first();
 }
 
+/** Admin adds a lawyer through the Users page (invite goes to a reserved @example.com address). */
+export async function addLawyer(page: Page, who: { name: string; email: string }) {
+  await page.goto("/users");
+  await page.getByRole("button", { name: "Add lawyer" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Add lawyer" });
+  await dialog.locator("#lw-name").fill(who.name);
+  await dialog.locator("#lw-email").fill(who.email);
+  await dialog.getByRole("button", { name: /Add & send invite/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("cell", { name: new RegExp(who.name) }).first()).toBeVisible();
+}
+
+/** Superadmin sets a temporary password for a lawyer (the signed-in user must be the Superadmin). */
+export async function resetPassword(page: Page, who: { name: string; temp: string }) {
+  await page.goto("/superadmin/people");
+  await page.getByRole("button", { name: `Reset ${who.name}'s password` }).click();
+  const dialog = page.getByRole("dialog", { name: `Reset ${who.name}'s password` });
+  await dialog.getByLabel("New password").fill(who.temp);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+}
+
+/** Signs in as a lawyer made by addLawyer + resetPassword: the first time through the forced password change, afterwards directly. */
+export async function signInAs(page: Page, who: { email: string; temp: string; password: string }) {
+  try {
+    who.password = await login(page, who.email, who.password);
+  } catch {
+    who.password = await login(page, who.email, who.temp, who.password);
+  }
+}
+
+/** Admin opens the smallest valid case through the 9-step intake, leading with `leadName`; returns its path (/cases/<id>). */
+export async function createMinimalCase(page: Page, title: string, leadName: string): Promise<string> {
+  acceptDialogs(page);
+  await page.goto("/cases/new");
+  await page.getByRole("button", { name: "Discard" }).click(); // start clean: an older draft would pre-fill the form
+  await page.waitForURL(/\/cases$/);
+  await page.goto("/cases/new");
+  await page.waitForLoadState("networkidle");
+  const next = () => page.getByRole("button", { name: /Continue/ }).click();
+
+  await page.locator("#i-title").fill(title);
+  await pickOption(page, page.locator("#i-category"));
+  await pickOption(page, page.locator("#i-type"), "Civil");
+  await next();
+  await page.getByRole("radio", { name: "Plaintiff" }).click();
+  await next();
+  for (const step of [3, 4, 5]) {
+    await expect(page.getByText(`Step ${step} of 9`)).toBeVisible();
+    await next();
+  }
+  await pickOption(page, page.locator("#r-lead"), leadName);
+  await next();
+  await pickOption(page, page.locator("#g-stage"));
+  await next();
+  await next(); // documents: none
+  await expect(page.getByText("Step 9 of 9")).toBeVisible();
+  await page.getByRole("button", { name: /Submit case/ }).click();
+  await page.waitForURL(/\/cases\/(?!new)[^/?]+/, { timeout: 90_000 });
+  return new URL(page.url()).pathname;
+}
+
 /** First *visible* element with this text — names also sit in hidden <option>s of team pickers. */
 export function seen(page: Page, text: string) {
   return page.getByText(text).filter({ visible: true }).first();

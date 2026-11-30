@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { toast, withToast } from "@/components/ui/toast";
 import type { SerializedChatMessage } from "@/app/(app)/cases/[id]/tabs/discussion-actions";
 import { NOTIFICATIONS_CHANGED_EVENT } from "@/lib/notifications/links";
-import { findFirstUnreadId } from "./chat-utils";
+import { findFirstUnreadId, messageChanged, newestChange } from "./chat-utils";
 import type { ThreadApi } from "./thread-api";
-import { useChatStream, type PinChange } from "./use-chat-stream";
+import { useChatSync } from "./use-chat-sync";
 
 type Options = {
   /** What this thread does on the server (case or department). Must be referentially stable. */
@@ -72,8 +72,17 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
     return () => document.removeEventListener("visibilitychange", readIfVisible);
   }, [markRead]);
 
-  /** Adds a message unless it's already there (our own post arrives both from the action and the stream). */
+  // Which messages this thread has already seen — so a message the poll returns again (the overlap window, or our
+  // own post that also came back from the action) is recognised, and only genuinely new ones count as "arriving".
+  const knownRef = useRef(new Set(initial.messages.map((m) => m.id)));
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  });
+
+  /** Adds a message unless it's already there (our own post arrives both from the action and the poll). */
   const addMessage = useCallback((msg: SerializedChatMessage) => {
+    knownRef.current.add(msg.id);
     setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
   }, []);
 
@@ -81,31 +90,51 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
     setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
   }, []);
 
-  const handleIncoming = useCallback(
-    (msg: SerializedChatMessage) => {
-      addMessage(msg);
-      onIncomingRef.current?.(msg);
-      // Someone else's message arriving while you are looking at the thread is read as it lands.
-      if (msg.authorId !== currentUserId && document.visibilityState === "visible") markRead();
+  // Live updates: the poll hands over everything that changed since last time — new messages, edits, pins,
+  // deletions. Returns whether anything on screen changed (a quiet thread then polls less often).
+  const handleSync = useCallback(
+    (incoming: SerializedChatMessage[]) => {
+      const arrived = incoming.filter((m) => !knownRef.current.has(m.id));
+      for (const m of arrived) knownRef.current.add(m.id);
+
+      // Is anything on screen going to change? (Decided here, not inside the state updater, which React may run later.)
+      const onScreen = new Map(messagesRef.current.map((m) => [m.id, m]));
+      const changed = arrived.length > 0 || incoming.some((m) => {
+        const cur = onScreen.get(m.id);
+        return cur !== undefined && messageChanged(cur, m);
+      });
+
+      setMessages((prev) => {
+        const byId = new Map(incoming.map((m) => [m.id, m]));
+        let touched = false;
+        const next = prev.map((m) => {
+          const n = byId.get(m.id);
+          if (n && messageChanged(m, n)) {
+            touched = true;
+            return n;
+          }
+          return m;
+        });
+        const have = new Set(prev.map((m) => m.id));
+        const added = incoming.filter((m) => !have.has(m.id));
+        if (!touched && added.length === 0) return prev;
+        return added.length === 0 ? next : [...next, ...added].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      });
+
+      // Someone else's message landing while you are looking at the thread is read as it lands.
+      let notify = false;
+      for (const m of arrived) {
+        if (m.deletedAt) continue; // arrived already deleted: nothing to announce
+        onIncomingRef.current?.(m);
+        if (m.authorId !== currentUserId) notify = true;
+      }
+      if (notify && document.visibilityState === "visible") markRead();
+      return changed;
     },
-    [addMessage, currentUserId, markRead],
+    [currentUserId, markRead],
   );
 
-  const handlePinChange = useCallback((data: PinChange) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === data.messageId
-          ? { ...m, isPinned: data.isPinned, pinnedAt: data.pinnedAt, pinnedById: data.pinnedById, pinnedByName: data.pinnedByName }
-          : m,
-      ),
-    );
-  }, []);
-
-  const handleDeleted = useCallback((data: { messageId: string }) => {
-    setMessages((prev) => prev.map((m) => (m.id === data.messageId ? { ...m, deletedAt: new Date().toISOString() } : m)));
-  }, []);
-
-  useChatStream(api.streamUrl, handleIncoming, replaceMessage, handlePinChange, handleDeleted);
+  useChatSync(api.syncUrl, newestChange(initial.messages), handleSync);
 
   // Scroll to the newest message when one arrives — or, once, to the message a notification linked to.
   useEffect(() => {
@@ -143,6 +172,7 @@ export function useChatThread({ api, currentUserId, lastReadAt, onRead, initial,
           else window.scrollTo({ top: prevTop + (document.documentElement.scrollHeight - prevHeight) });
         }),
       );
+      for (const m of page.messages) knownRef.current.add(m.id);
       setMessages((prev) => {
         const have = new Set(prev.map((m) => m.id));
         return [...page.messages.filter((m) => !have.has(m.id)), ...prev];

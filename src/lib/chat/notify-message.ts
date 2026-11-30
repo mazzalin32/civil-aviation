@@ -3,8 +3,6 @@ import { db } from "../db";
 import { notify } from "../notify";
 import { previewText } from "../mentions";
 import { chatMessageUrl, chatThreadUrl } from "../notifications/links";
-import { publishNotification } from "../notifications/event-bus";
-import { NOTIFICATION_INCLUDE, toNotificationItem } from "../notifications/item";
 
 type Input = {
   matter: { id: string; title: string; reference: string };
@@ -60,7 +58,7 @@ export async function notifyThreadActivity({ matter, author, message, mentionedI
 
 /**
  * "New message" for one person. If they already have an unread one for this matter, update it to
- * "N new messages" (and push it live again) rather than adding a row per message.
+ * "N new messages" (re-stamping it so their next /api/live poll shows it again) rather than adding a row per message.
  */
 async function notifyNewMessage(
   userId: string,
@@ -93,14 +91,12 @@ async function notifyNewMessage(
   if (pref && !pref.inApp) return;
 
   const count = ((existing.payload as { count?: number } | null)?.count ?? 1) + 1;
-  const updated = await db.notification.update({
+  await db.notification.update({
     where: { id: existing.id },
     data: {
       message: `${count} new messages in ${matter.title}`,
       payload: { matterId: matter.id, messageId, count },
-      createdAt: new Date(), // surfaces at the top of the bell again
+      createdAt: new Date(), // surfaces at the top of the bell again, and counts as "new" to the live poll
     },
-    include: NOTIFICATION_INCLUDE,
   });
-  publishNotification(userId, toNotificationItem(updated));
 }

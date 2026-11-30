@@ -9,8 +9,6 @@ import { writeAudit } from "@/lib/audit";
 import { notify } from "@/lib/notify";
 import { extractMentionIds, previewText } from "@/lib/mentions";
 import { chatDepartmentUrl } from "@/lib/notifications/links";
-import { chatEventBus } from "@/lib/chat/event-bus";
-import { departmentChannel } from "@/lib/chat/channels";
 import { checkCanDeleteMessage, checkCanEditMessage } from "@/lib/chat/rules";
 import {
   GROUP_MESSAGE_INCLUDE,
@@ -101,11 +99,9 @@ export async function postDepartmentMessage(raw: unknown): Promise<ActionResult<
     message: { id: created.id, body },
     mentionedIds,
     replyToAuthorId: replyTarget?.authorId ?? null,
-    memberIds: members.map((m) => m.id),
   });
 
   const serialized = serializeGroupMessage(created);
-  chatEventBus.publish({ type: "message.created", matterId: departmentChannel(organizationId), data: serialized });
   revalidatePath("/chat");
   return { data: serialized };
 }
@@ -150,7 +146,6 @@ export async function editDepartmentMessage(raw: unknown): Promise<ActionResult<
   }
 
   const serialized = serializeGroupMessage(updated);
-  chatEventBus.publish({ type: "message.edited", matterId: departmentChannel(organizationId), data: serialized });
   revalidatePath("/chat");
   return { data: serialized };
 }
@@ -176,7 +171,6 @@ export async function deleteDepartmentMessage(raw: unknown): Promise<ActionResul
   await db.groupMessage.update({ where: { id: messageId }, data: { deletedAt: new Date(), deletedById: user.id } });
   await writeAudit({ userId: user.id, action: "groupMessage.delete", entity: "GroupMessage", entityId: messageId });
 
-  chatEventBus.publish({ type: "message.deleted", matterId: departmentChannel(organizationId), data: { messageId } });
   revalidatePath("/chat");
   return {};
 }

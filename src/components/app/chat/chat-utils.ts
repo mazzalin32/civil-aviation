@@ -59,6 +59,31 @@ export function findFirstUnreadId(messages: SerializedChatMessage[], currentUser
   return messages.find((m) => !m.deletedAt && m.authorId !== currentUserId && new Date(m.createdAt).getTime() > since)?.id ?? null;
 }
 
+/** Whether a polled copy of a message differs from what is on screen in any way the UI shows. */
+export function messageChanged(a: SerializedChatMessage, b: SerializedChatMessage): boolean {
+  return (
+    a.body !== b.body ||
+    a.editedAt !== b.editedAt ||
+    a.deletedAt !== b.deletedAt ||
+    a.isPinned !== b.isPinned ||
+    a.pinnedAt !== b.pinnedAt ||
+    a.attachments.length !== b.attachments.length ||
+    a.mentions.length !== b.mentions.length
+  );
+}
+
+/** The latest moment anything in these messages changed (ISO), or null for an empty thread — where live polling starts. */
+export function newestChange(messages: SerializedChatMessage[]): string | null {
+  let newest = 0;
+  for (const m of messages) {
+    for (const t of [m.createdAt, m.editedAt, m.pinnedAt, m.deletedAt]) {
+      const ms = t ? Date.parse(t) : 0;
+      if (ms > newest) newest = ms;
+    }
+  }
+  return newest ? new Date(newest).toISOString() : null;
+}
+
 /** Scrolls a message into view and briefly outlines it (used when jumping to a quoted original). */
 export function flashMessage(messageId: string): boolean {
   const el = document.getElementById(`msg-${messageId}`);

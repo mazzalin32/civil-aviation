@@ -30,8 +30,8 @@ export type OutgoingMessage = {
  * runs for a case discussion and for the department channel. Build one with `useMemo` (it must be stable).
  */
 export type ThreadApi = {
-  /** Server-sent events for this thread. */
-  streamUrl: string;
+  /** "What changed since…" for this thread — polled every few seconds (see lib/chat/sync.ts). */
+  syncUrl: string;
   post: (msg: OutgoingMessage) => Promise<ActionResult<SerializedChatMessage>>;
   edit: (messageId: string, body: string) => Promise<ActionResult<SerializedChatMessage>>;
   remove: (messageId: string) => Promise<ActionResult>;
@@ -43,7 +43,7 @@ export type ThreadApi = {
 
 export function caseThreadApi(matterId: string): ThreadApi {
   return {
-    streamUrl: `/api/cases/${matterId}/chat/stream`,
+    syncUrl: `/api/cases/${matterId}/chat/sync`,
     post: ({ body, replyToId, files, linkedDocIds }) => {
       const fd = new FormData();
       fd.append("matterId", matterId);
@@ -63,7 +63,7 @@ export function caseThreadApi(matterId: string): ThreadApi {
 
 export function departmentThreadApi(): ThreadApi {
   return {
-    streamUrl: "/api/chat/department/stream",
+    syncUrl: "/api/chat/department/sync",
     post: ({ body, replyToId }) => postDepartmentMessage({ body, replyToId }),
     edit: (messageId, body) => editDepartmentMessage({ messageId, body }),
     remove: (messageId) => deleteDepartmentMessage({ messageId }),

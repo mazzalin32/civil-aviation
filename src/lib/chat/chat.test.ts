@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   postCaseMessageSchema,
   togglePinMessageSchema,
   deleteCaseMessageSchema,
   MAX_CHAT_ATTACHMENT_BYTES,
 } from "@/lib/validation/case-chat";
-import { chatEventBus, type ChatEvent } from "./event-bus";
 
 describe("Case Chat Validation Schemas", () => {
   describe("postCaseMessageSchema", () => {
@@ -79,65 +78,5 @@ describe("Case Chat Validation Schemas", () => {
       expect(parsed.matterId).toBe("matter-123");
       expect(parsed.messageId).toBe("msg-1");
     });
-  });
-});
-
-describe("Chat Event Bus", () => {
-  it("delivers events to subscribers of matching matterId", () => {
-    const received: ChatEvent[] = [];
-    const unsubscribe = chatEventBus.subscribe("matter-bus-1", (event) => {
-      received.push(event);
-    });
-
-    const event: ChatEvent = {
-      type: "message.created",
-      matterId: "matter-bus-1",
-      data: { id: "msg-100", body: "Realtime test" },
-    };
-
-    chatEventBus.publish(event);
-
-    expect(received).toHaveLength(1);
-    expect(received[0].type).toBe("message.created");
-    expect(received[0].matterId).toBe("matter-bus-1");
-
-    unsubscribe();
-  });
-
-  it("does not deliver events to other matters", () => {
-    const received: ChatEvent[] = [];
-    const unsubscribe = chatEventBus.subscribe("matter-isolated-A", (event) => {
-      received.push(event);
-    });
-
-    chatEventBus.publish({
-      type: "message.created",
-      matterId: "matter-isolated-B",
-      data: { id: "msg-200" },
-    });
-
-    expect(received).toHaveLength(0);
-    unsubscribe();
-  });
-
-  it("stops delivering events after unsubscribe", () => {
-    const listener = vi.fn();
-    const unsubscribe = chatEventBus.subscribe("matter-unsub", listener);
-
-    chatEventBus.publish({
-      type: "message.pinned",
-      matterId: "matter-unsub",
-      data: { messageId: "msg-1", isPinned: true },
-    });
-    expect(listener).toHaveBeenCalledTimes(1);
-
-    unsubscribe();
-
-    chatEventBus.publish({
-      type: "message.deleted",
-      matterId: "matter-unsub",
-      data: { messageId: "msg-1" },
-    });
-    expect(listener).toHaveBeenCalledTimes(1);
   });
 });

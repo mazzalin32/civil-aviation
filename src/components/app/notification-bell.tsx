@@ -16,10 +16,13 @@ import {
   isDepartmentChatUrl,
 } from "@/lib/notifications/links";
 import type { NotificationItem } from "@/lib/notifications/item";
+import type { LiveSync } from "@/app/api/live/route";
+import { DEPARTMENT_CHANNEL_NAME } from "@/lib/chat/channels";
+import { OVERLAP_MS } from "./chat/use-chat-sync";
+import { useVisiblePoll } from "./use-visible-poll";
 import { getNotifications, getUnreadNotificationCount, markAllNotificationsRead, markNotificationRead } from "@/app/(app)/notifications/actions";
 import { NotificationRow, notificationMeta } from "./notification-item";
 
-// The live stream does the real work; this slow poll only covers a stream that's been down a while.
 /** True for a chat notification about the case whose chat this person is looking at (and the tab is in front). */
 function isViewingChatFor(item: NotificationItem): boolean {
   if (document.visibilityState !== "visible" || !CHAT_NOTIFICATION_TYPES.includes(item.type)) return false;
@@ -32,7 +35,6 @@ function isViewingChatFor(item: NotificationItem): boolean {
   return pathname === `/cases/${caseId}` && params.get("tab") === "discussion";
 }
 
-const FALLBACK_POLL_MS = 120_000;
 const MAX_ITEMS = 20;
 
 const dayKey = (iso: string) => formatDate(new Date(iso), { day: "numeric", month: "numeric", year: "numeric" });
@@ -79,66 +81,68 @@ export function NotificationBell({ initialUnreadCount }: { initialUnreadCount: n
     getUnreadNotificationCount().then(setUnread).catch(() => {});
   }, []);
 
-  // Live stream: new notifications arrive the moment the server creates them.
-  useEffect(() => {
-    const source = new EventSource("/api/notifications/stream");
+  // Live feed: new notifications show up within seconds of the server creating them. A poll rather than a
+  // held-open stream — the app runs as several short-lived serverless instances (see lib/chat/sync.ts).
+  const sinceRef = useRef<string | null>(null);
+  const seenRef = useRef(new Set<string>()); // "id|createdAt" of entries already announced (the overlap re-sends them)
+  const seenDepartmentRef = useRef(new Set<string>());
 
-    // Fires on the first connect *and* on every automatic reconnect — re-sync so anything that
-    // arrived while the connection was down still shows up.
-    source.addEventListener("connected", () => {
-      refreshCount();
-      if (itemsLoadedRef.current) void loadItems();
-    });
+  const announce = useCallback((item: NotificationItem) => {
+    // Reading that very chat right now? Then this is not news: no toast, wiggle or unread bump (the open
+    // thread marks it read on its own).
+    const viewing = isViewingChatFor(item);
+    if (!viewing) window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT, { detail: item })); // lets the sidebar / chat list react
+    if (!viewing) setRingKey((k) => k + 1);
+    setItems((prev) => (prev ? [item, ...prev.filter((i) => i.id !== item.id)].slice(0, MAX_ITEMS) : prev));
+    // With the panel closed, a toast is the only sign something just happened.
+    if (!openRef.current && !viewing) toast.info(`${notificationMeta(item.type).label}: ${stripMentionTokens(item.message)}`);
+  }, []);
 
-    source.addEventListener("notification", (e) => {
-      let item: NotificationItem;
-      try {
-        item = JSON.parse((e as MessageEvent<string>).data);
-      } catch {
-        return;
+  useVisiblePoll(
+    async (signal) => {
+      const since = sinceRef.current;
+      const res = await fetch(`/api/live${since ? `?since=${encodeURIComponent(since)}` : ""}`, { signal, cache: "no-store" });
+      if (res.status === 401) return "stop"; // signed out
+      if (!res.ok) throw new Error(`live ${res.status}`);
+      const data = (await res.json()) as LiveSync;
+
+      sinceRef.current = new Date(Date.parse(data.cursor) - OVERLAP_MS).toISOString();
+      setUnread(data.unreadCount); // the server's count is the truth — a collapsed "N new messages" entry never counts twice
+
+      let news = false;
+      // The server lists newest first; announce oldest first so the last toast is the latest.
+      for (const item of [...data.notifications].reverse()) {
+        const key = `${item.id}|${item.createdAt}`;
+        if (seenRef.current.has(key)) continue;
+        seenRef.current.add(key);
+        news = true;
+        announce(item);
       }
-      // Reading that very chat right now? Then this is not news: no toast, wiggle or unread bump (the open
-      // thread marks it read on its own), just keep the bell's count honest.
-      const viewing = isViewingChatFor(item);
-      if (!viewing) window.dispatchEvent(new CustomEvent(NOTIFICATION_EVENT, { detail: item })); // lets the sidebar / chat list react
-      // Ask the server rather than adding one: a live event can be an update to a notification you
-      // already have (several chat messages collapse into one entry), which must not count twice.
-      refreshCount();
-      if (!viewing) setRingKey((k) => k + 1);
-      setItems((prev) => (prev ? [item, ...prev.filter((i) => i.id !== item.id)].slice(0, MAX_ITEMS) : prev));
-      // With the panel closed, a toast is the only sign something just happened.
-      if (!openRef.current && !viewing) toast.info(`${notificationMeta(item.type).label}: ${stripMentionTokens(item.message)}`);
-    });
-
-    // A department message with no bell entry of its own: tell the sidebar / chat list so their unread badges move.
-    source.addEventListener("chat-activity", (e) => {
-      try {
-        const data = JSON.parse((e as MessageEvent<string>).data) as { channel: string };
+      // A department message with no bell entry of its own: tell the sidebar / chat list so their unread badges move.
+      for (const id of data.departmentMessageIds) {
+        if (seenDepartmentRef.current.has(id)) continue;
+        seenDepartmentRef.current.add(id);
+        news = true;
         const { pathname, search } = window.location;
-        const viewing = data.channel === "department" && pathname === "/chat" && new URLSearchParams(search).get("channel") === "department" && document.visibilityState === "visible";
-        if (!viewing) window.dispatchEvent(new CustomEvent(CHAT_ACTIVITY_EVENT, { detail: data }));
-      } catch {
-        /* ignore malformed events */
+        const viewing = pathname === "/chat" && new URLSearchParams(search).get("channel") === "department" && document.visibilityState === "visible";
+        if (!viewing) window.dispatchEvent(new CustomEvent(CHAT_ACTIVITY_EVENT, { detail: { channel: DEPARTMENT_CHANNEL_NAME, messageId: id } }));
       }
-    });
+      if (seenRef.current.size > 500) seenRef.current.clear();
+      if (seenDepartmentRef.current.size > 500) seenDepartmentRef.current.clear();
+      return news ? "changed" : "idle";
+    },
+    { activeMs: 8000, idleMs: 20_000 },
+  );
 
-    // Something elsewhere (e.g. opening a chat thread) marked notifications read — re-sync.
+  // Something elsewhere (e.g. opening a chat thread) marked notifications read — re-sync.
+  useEffect(() => {
     function onChanged() {
       refreshCount();
       if (itemsLoadedRef.current) void loadItems();
     }
     window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged);
-
-    return () => {
-      source.close();
-      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged);
-    };
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged);
   }, [refreshCount, loadItems]);
-
-  useEffect(() => {
-    const id = setInterval(refreshCount, FALLBACK_POLL_MS);
-    return () => clearInterval(id);
-  }, [refreshCount]);
 
   useEffect(() => {
     if (!open) return;

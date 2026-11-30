@@ -15,7 +15,6 @@ import { encryptFile, sha256Hex } from "@/lib/documents/encryption";
 import { putObject } from "@/lib/documents/storage";
 import { scanBuffer } from "@/lib/documents/virus-scan";
 import { detectFileType } from "@/lib/documents/file-signatures";
-import { chatEventBus } from "@/lib/chat/event-bus";
 import {
   MAX_CHAT_ATTACHMENT_BYTES,
   postCaseMessageSchema,
@@ -261,17 +260,10 @@ export async function postCaseMessage(formData: FormData): Promise<ActionResult<
     participantIds: mentionable.map((u) => u.id),
   });
 
-  // Fetch full serialized message to return & broadcast
+  // Everyone else's open thread picks this up on its next sync poll (lib/chat/sync.ts); the sender gets it here.
   const serialized = serializeMessage(
     await db.matterMessage.findUniqueOrThrow({ where: { id: result.id }, include: MESSAGE_INCLUDE }),
   );
-
-  // Broadcast to active SSE clients
-  chatEventBus.publish({
-    type: "message.created",
-    matterId,
-    data: serialized,
-  });
 
   revalidatePath(`/cases/${matterId}`);
   revalidatePath("/chat");
@@ -294,14 +286,13 @@ export async function togglePinCaseMessage(raw: unknown): Promise<ActionResult> 
     return { error: "Only the lead lawyer or an administrator can pin messages." };
   }
 
-  const updated = await db.matterMessage.update({
+  await db.matterMessage.update({
     where: { id: messageId, matterId },
     data: {
       isPinned,
       pinnedAt: isPinned ? new Date() : null,
       pinnedById: isPinned ? user.id : null,
     },
-    include: { pinnedBy: { select: { name: true } } },
   });
 
   await writeAudit({
@@ -310,18 +301,6 @@ export async function togglePinCaseMessage(raw: unknown): Promise<ActionResult> 
     entity: "MatterMessage",
     entityId: messageId,
     after: { matterId, isPinned },
-  });
-
-  chatEventBus.publish({
-    type: "message.pinned",
-    matterId,
-    data: {
-      messageId,
-      isPinned,
-      pinnedAt: updated.pinnedAt?.toISOString() ?? null,
-      pinnedById: updated.pinnedById,
-      pinnedByName: updated.pinnedBy?.name ?? null,
-    },
   });
 
   revalidatePath(`/cases/${matterId}`);
@@ -370,12 +349,6 @@ export async function deleteCaseMessage(raw: unknown): Promise<ActionResult> {
     entity: "MatterMessage",
     entityId: messageId,
     after: { matterId },
-  });
-
-  chatEventBus.publish({
-    type: "message.deleted",
-    matterId,
-    data: { messageId },
   });
 
   revalidatePath(`/cases/${matterId}`);
@@ -442,7 +415,6 @@ export async function editCaseMessage(raw: unknown): Promise<ActionResult<Serial
   }
 
   const serialized = serializeMessage(await db.matterMessage.findUniqueOrThrow({ where: { id: messageId }, include: MESSAGE_INCLUDE }));
-  chatEventBus.publish({ type: "message.edited", matterId, data: serialized });
 
   revalidatePath(`/cases/${matterId}`);
   revalidatePath("/chat");

@@ -2,7 +2,6 @@ import "server-only";
 import { notify } from "../notify";
 import { previewText } from "../mentions";
 import { chatDepartmentUrl } from "../notifications/links";
-import { publishUserEvent } from "../notifications/event-bus";
 import { DEPARTMENT_CHANNEL_NAME } from "./channels";
 
 type Input = {
@@ -11,16 +10,14 @@ type Input = {
   /** Already validated: department members who were @mentioned. */
   mentionedIds: string[];
   replyToAuthorId: string | null;
-  /** Everyone in the channel, the author included. */
-  memberIds: string[];
 };
 
 /**
  * Who hears about a department message, and how loudly. The channel is for the whole organisation, so a
  * bell entry per message would drown people: only @mentions and replies make a bell entry. Everyone else
- * gets a silent "chat-activity" ping that raises their unread badge live and nothing more.
+ * gets a silent unread bump (see /api/live) and nothing more.
  */
-export async function notifyDepartmentActivity({ author, message, mentionedIds, replyToAuthorId, memberIds }: Input) {
+export async function notifyDepartmentActivity({ author, message, mentionedIds, replyToAuthorId }: Input) {
   const mentioned = new Set(mentionedIds.filter((id) => id !== author.id));
   const replyTarget = replyToAuthorId && replyToAuthorId !== author.id && !mentioned.has(replyToAuthorId) ? replyToAuthorId : null;
   const preview = previewText(message.body, 120);
@@ -50,8 +47,6 @@ export async function notifyDepartmentActivity({ author, message, mentionedIds, 
     });
   }
 
-  for (const userId of memberIds) {
-    if (userId === author.id || mentioned.has(userId) || userId === replyTarget) continue;
-    publishUserEvent(userId, { name: "chat-activity", data: { channel: DEPARTMENT_CHANNEL_NAME, messageId: message.id } });
-  }
+  // Everyone else needs no row at all: their browsers see the message on the next /api/live poll
+  // and bump the unread badge (departmentMessageIds there skips exactly the mentioned and replied-to).
 }

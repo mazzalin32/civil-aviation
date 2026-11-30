@@ -3,8 +3,6 @@ import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { sendNotificationEmail } from "./mailer";
 import { stripMentionTokens } from "./mentions";
-import { publishNotification } from "./notifications/event-bus";
-import { NOTIFICATION_INCLUDE, toNotificationItem } from "./notifications/item";
 
 export type NotifyInput = {
   userId: string;
@@ -70,12 +68,9 @@ export async function notify(input: NotifyInput, client: Client = db) {
       emailedAt: null,
       emailDueAt,
     },
-    include: NOTIFICATION_INCLUDE,
   });
 
-  // Push to the user's open tabs before the (slower) email send, so the bell updates at once.
-  // Quiet in-app preference = no live push either, same as no bell entry.
-  if (wantsInApp) publishNotification(input.userId, toNotificationItem(created));
+  // The bell and toasts pick the new row up on the user's next /api/live poll (seconds).
 
   if (emailNow) {
     const user = await client.user.findUnique({ where: { id: input.userId }, select: { email: true, name: true } });
