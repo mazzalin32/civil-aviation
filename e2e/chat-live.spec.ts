@@ -13,6 +13,9 @@ import { ACCOUNTS, acceptDialogs, addLawyer, cleanupE2E, createMinimalCase, logi
 const WAIT = { timeout: 30_000 }; // a few polls (3s thread / 8s bell) with generous slack for a slow live site
 
 test.describe.serial("live chat: changes reach other people's screens without a reload", () => {
+  // Two browsers, forced-password-change sign-ins and several waits for a poll add up on the live site.
+  test.describe.configure({ timeout: 300_000 });
+
   const RUN = Date.now().toString(36);
   const lawyer = { name: `E2E Lawyer ${RUN} Live`, email: `e2e-${RUN}-live@example.com`, temp: `E2e-Temp-${RUN}-Z1a`, password: `E2e-Real-${RUN}-Z2b` };
   const title = `E2E Test Matter ${RUN} Live Chat`;

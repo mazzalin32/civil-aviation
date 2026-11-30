@@ -10,6 +10,7 @@
   - Removed the three `/stream` routes, both in-memory buses (`src/lib/chat/event-bus.ts`, `src/lib/notifications/event-bus.ts`), `src/lib/sse.ts` and `use-chat-stream.ts`.
 - **Migration `20261130100000_chat_live_sync_indexes`:** `GroupMessage.updatedAt` plus indexes on `(matterId, updatedAt)` and `(organizationId, updatedAt)`. Additive only.
 - **Tests:** `e2e/chat-live.spec.ts` uses two separate browsers and checks, without a reload, that a post, an edit, a pin, a delete and a reply on one screen reach the other, that another person's bell toast and open case chat update live, that no stream connection is opened any more, and that the new endpoints refuse signed-out requests. The old event-bus unit tests became tests for the polling helpers (`messageChanged`, `newestChange`).
+- **Verified:** `tsc`, `eslint`, `vitest` (99 tests) clean. Full Playwright suite: 38 passed locally and **37 passed live** (civil-aviation.vercel.app, commit `44efce8`), 0 failed, including the two-browser chat test on the live site. Test data removed after each run.
 - Next steps in the chat plan (not started): reactions, forward, star, delete-for-me/everyone, read ticks, typing indicator, emoji picker; then pin/mute/archive conversations, drafts and media gallery; then turn-a-message-into-a-task and the other legal-specific extras.
 
 ## Core case audit: every intake field checked from form to database to screen; 15 problems fixed (2026-11-28)
